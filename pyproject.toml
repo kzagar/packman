@@ -33,7 +33,10 @@ types = ["deb", "ipk"]
 
 [tool.packman.package.files]
 "src/packman" = "/usr/share/packman"
-"scripts/packman-wrapper" = "/usr/bin/packman"
+
+[[tool.packman.package.wrapper]]
+name = "packman"
+module = "packman.cli"
 
 
 [dependency-groups]
