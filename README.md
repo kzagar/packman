@@ -45,7 +45,11 @@ description = "A sample package"
 # types = ["ipk"] # Optional override
 
 [tool.packman.package.files]
-"src/my_app" = "/usr/share/my-app"
+"src/my_app" = "/usr/share/my-package"
+
+[[tool.packman.package.wrapper]]
+name = "my-app"
+module = "my_app.main"
 
 [[tool.packman.package.periodic_task]]
 name = "daily-sync"
@@ -63,6 +67,26 @@ Then run:
 
 ```bash
 packman
+```
+
+## Command-Line Wrappers
+
+Packman can automatically generate shell wrappers for your Python modules and place them in `/usr/bin`. This is useful for exposing CLI tools installed in `/usr/share/`.
+
+```toml
+[[tool.packman.package.wrapper]]
+name = "my-app"           # Name of the wrapper script
+module = "my_app.main"    # Python module to execute (python3 -m <module>)
+# pythonpath = "/usr/share/my-package" # Optional: defaults to /usr/share/<package-name>
+# dst = "/usr/bin/my-app" # Optional: destination path in the package
+```
+
+The generated wrapper script handles setting up the `PYTHONPATH` correctly:
+
+```bash
+#!/bin/sh
+export PYTHONPATH=$PYTHONPATH:/usr/share/my-package
+python3 -m my_app.main "$@"
 ```
 
 ## Persistence (OpenWRT/IPK)
