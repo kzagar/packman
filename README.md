@@ -1,6 +1,14 @@
 # Packman
 
+[![CI](https://github.com/kzagar/packman/actions/workflows/ci.yml/badge.svg)](https://github.com/kzagar/packman/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/release/python-3110/)
+[![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![Pylint](https://img.shields.io/badge/pylint-10.0-brightgreen.svg)](https://www.pylint.org/)
+[![Coverage](https://img.shields.io/badge/coverage-%3E60%25-brightgreen.svg)](https://pytest-cov.readthedocs.io/en/latest/)
+[![Checked with: uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+
 Consolidated package management tool for building Debian (.deb) and OpenWrt (.ipk) packages.
+
 
 ## Features
 
