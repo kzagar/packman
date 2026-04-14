@@ -89,7 +89,15 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type):
     if platform_conffiles:
         conffiles.extend(platform_conffiles)
 
-    return data_files, scripts, conffiles
+    # sysupgrade merge (only for ipk/opk)
+    sysupgrade = []
+    if packager_type in ["ipk", "opk"]:
+        sysupgrade = pkg_cfg.get("sysupgrade", [])[:]
+        platform_sysupgrade = pkg_cfg.get(f"sysupgrade_{packager_type}")
+        if platform_sysupgrade:
+            sysupgrade.extend(platform_sysupgrade)
+
+    return data_files, scripts, conffiles, sysupgrade
 
 
 def _build_pkg(pkg_cfg, base_dir, context):
@@ -128,7 +136,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
     }
 
     if "deb" in types:
-        data_files, scripts, conffiles = _prepare_payload(base_dir, pkg_cfg, "deb")
+        data_files, scripts, conffiles, _ = _prepare_payload(base_dir, pkg_cfg, "deb")
         payload = {
             "data_files": data_files,
             "conffiles": conffiles,
@@ -153,10 +161,16 @@ def _build_pkg(pkg_cfg, base_dir, context):
         context["built_packages"][name] = (path, "deb")
     if "ipk" in types or "opk" in types:
         p_type = "ipk" if "ipk" in types else "opk"
-        data_files, scripts, conffiles = _prepare_payload(base_dir, pkg_cfg, p_type)
+        (
+            data_files,
+            scripts,
+            conffiles,
+            sysupgrade,
+        ) = _prepare_payload(base_dir, pkg_cfg, p_type)
         payload = {
             "data_files": data_files,
             "conffiles": conffiles,
+            "sysupgrade": sysupgrade,
             "scripts": scripts,
             "periodic_tasks": periodic_tasks,
             "executables": pkg_cfg.get("executables", []),

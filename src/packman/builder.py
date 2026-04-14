@@ -108,6 +108,7 @@ class BasePackager:
         self.scripts = payload_data.get("scripts", {})
         self.periodic_tasks = payload_data.get("periodic_tasks", [])
         self.executable_patterns = payload_data.get("executables", [])
+        self.sysupgrade = payload_data.get("sysupgrade", [])
         self.pyproject_path = payload_data.get("pyproject_path")
 
     def _is_rebuild_needed(self, output_path):
@@ -227,34 +228,66 @@ class DebPackager(BasePackager):
 class IpkPackager(BasePackager):
     """Builder for OpenWrt (.ipk) packages."""
 
-    def _prepare_tasks(self, scripts):
-        """Adds cron entries for periodic tasks."""
-        postinst_parts = []
-        prerm_parts = []
+    def _prepare_tasks(self, scripts, data_files):
+        """Adds uci-defaults for tasks and persistence."""
+        uci_lines = ["#!/bin/sh\n"]
 
-        for task in self.periodic_tasks:
-            cron_line = task.get_cron_line(include_user=False)
-            postinst_parts.append(f"""
+        # 1. Persistence (sysupgrade.conf)
+        # We auto-include all conffiles that are not in /etc/config/ (which are kept by default)
+        # Wait, actually safer to include all conffiles explicitly in sysupgrade.conf
+        # to ensure they are always tracked regardless of standard paths.
+        persist_files = sorted(list(set(self.sysupgrade + self.conffiles)))
+        if persist_files:
+            uci_lines.append("# Persist files across sysupgrade")
+            uci_lines.append(f"for f in {' '.join(persist_files)}; do")
+            uci_lines.append("    if [ -f /etc/sysupgrade.conf ]; then")
+            uci_lines.append(
+                '        grep -qF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf'
+            )
+            uci_lines.append("    fi")
+            uci_lines.append("done\n")
+
+        # 2. Periodic Tasks (Cron)
+        if self.periodic_tasks:
+            uci_lines.append("# Register periodic tasks idempotently")
+            for task in self.periodic_tasks:
+                cron_line = task.get_cron_line(include_user=False)
+                uci_lines.append(f"""
 if [ -f /etc/crontabs/root ]; then
-    grep -q "{task.command}" /etc/crontabs/root || echo "{cron_line}" >> /etc/crontabs/root
+    grep -qF "{task.command}" /etc/crontabs/root || echo "{cron_line}" >> /etc/crontabs/root
 else
     echo "{cron_line}" >> /etc/crontabs/root
 fi
-/etc/init.d/cron reload
 """)
+            uci_lines.append("/etc/init.d/cron reload\n")
+
+        # 3. Self-deletion and Exit
+        uci_name = f"99-packman-{self.name}"
+        uci_path = f"etc/uci-defaults/{uci_name}"
+        uci_lines.append(f"# Self-delete upon success\nrm -f /{uci_path}")
+        uci_lines.append("exit 0\n")
+
+        data_files[uci_path] = "\n".join(uci_lines)
+
+        # Update postinst to run uci-defaults immediately
+        orig_postinst = scripts.get("postinst", "#!/bin/sh\n")
+        scripts["postinst"] = (
+            orig_postinst
+            + f"\nif [ -x /{uci_path} ]; then\n    sh /{uci_path}\nfi\nexit 0\n"
+        )
+
+        # prerm logic (only for cron removal)
+        prerm_parts = []
+        for task in self.periodic_tasks:
             prerm_parts.append(f"""
 if [ -f /etc/crontabs/root ]; then
     sed -i '\\|{task.command}|d' /etc/crontabs/root
 fi
-/etc/init.d/cron reload
 """)
-
-        if postinst_parts:
-            orig = scripts.get("postinst", "#!/bin/sh\n")
-            scripts["postinst"] = orig + "\n" + "\n".join(postinst_parts) + "\nexit 0\n"
         if prerm_parts:
-            orig = scripts.get("prerm", "#!/bin/sh\n")
-            scripts["prerm"] = orig + "\n" + "\n".join(prerm_parts) + "\nexit 0\n"
+            prerm_parts.append("/etc/init.d/cron reload\n")
+            orig_prerm = scripts.get("prerm", "#!/bin/sh\n")
+            scripts["prerm"] = orig_prerm + "\n" + "\n".join(prerm_parts) + "\nexit 0\n"
 
     def build(self, force=False, output_dir=None):
         """Builds the OpenWrt package."""
@@ -265,7 +298,8 @@ fi
             return str(output_path), False
 
         scripts = self.scripts.copy()
-        self._prepare_tasks(scripts)
+        data_files = self.data_files.copy()
+        self._prepare_tasks(scripts, data_files)
 
         control_files = self.get_control_files(scripts)
         control_tgz = create_tar_from_buffer(
@@ -274,7 +308,7 @@ fi
             executable_patterns=self.executable_patterns,
         )
         data_tgz = create_tar_from_buffer(
-            self.data_files,
+            data_files,
             mtime=self.timestamp,
             executable_patterns=self.executable_patterns,
         )

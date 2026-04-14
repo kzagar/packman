@@ -57,6 +57,19 @@ Then run:
 packman
 ```
 
+## Persistence (OpenWRT/IPK)
+
+Packman automatically handles persistence of configuration files and tasks across system upgrades (e.g., `sysupgrade` on OpenWRT).
+
+- **Files**: Any files listed in `conffiles` and the `sysupgrade` key in `pyproject.toml` are automatically added to `/etc/sysupgrade.conf` during installation.
+- **Tasks**: Periodic tasks are registered via an `/etc/uci-defaults/` hook. OpenWRT executes these hooks once after a firmware flash to restore system state.
+- **Idempotency**: All registration scripts follow OpenWRT best practices, including idempotency checks and self-deletion after successful execution.
+
+For more information, see:
+- [OpenWRT Sysupgrade Technical Reference](https://openwrt.org/docs/techref/sysupgrade)
+- [UCI-Defaults Developer Guide](https://openwrt.org/docs/guide-developer/uci-defaults)
+- [Keeping Settings After Flash](https://openwrt.org/docs/guide-user/installation/generic.sysupgrade)
+
 ## Scheduling Logic
 
 Packman supports deterministic schedules based on the task name hash:
