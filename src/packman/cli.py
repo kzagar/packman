@@ -184,10 +184,6 @@ def _build_pkg(pkg_cfg, base_dir, context):
         path, built = IpkPackager(metadata=metadata, payload=payload).build(
             force=args.force, output_dir=args.output_dir
         )
-        if built:
-            print(f"Built IPK: {path}")
-        else:
-            print(f"Skipped IPK (up to date): {path}")
         context["built_packages"][name] = (path, p_type)
 
 
