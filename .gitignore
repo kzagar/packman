@@ -1,0 +1,6 @@
+.venv
+.coverage
+*.deb
+*.ipk
+.pytest_cache
+__pycache__/
