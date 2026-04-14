@@ -52,6 +52,29 @@ def _parse_files(base_dir, files_cfg):
     return data_files
 
 
+def _add_wrappers(data_files, pkg_cfg):
+    """Generates and adds wrapper scripts to data_files."""
+    wrappers_cfg = pkg_cfg.get("wrapper", [])
+    if isinstance(wrappers_cfg, dict):
+        wrappers_cfg = [wrappers_cfg]
+
+    for w in wrappers_cfg:
+        w_name = w.get("name")
+        w_module = w.get("module")
+        w_path = w.get("pythonpath")
+        if not w_path:
+            pkg_name = pkg_cfg.get("name")
+            w_path = f"/usr/share/{pkg_name}"
+
+        w_dst = w.get("dst", f"usr/bin/{w_name}").lstrip("/")
+        content = (
+            f"#!/bin/sh\n"
+            f"export PYTHONPATH=$PYTHONPATH:{w_path}\n"
+            f'python3 -m {w_module} "$@"\n'
+        )
+        data_files[w_dst] = content
+
+
 def _prepare_payload(base_dir, pkg_cfg, packager_type):
     """Prepares the payload (data files and scripts) for a package."""
     # Shared files
@@ -97,6 +120,9 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type):
         platform_sysupgrade = pkg_cfg.get(f"sysupgrade_{packager_type}")
         if platform_sysupgrade:
             sysupgrade.extend(platform_sysupgrade)
+
+    # Wrappers
+    _add_wrappers(data_files, pkg_cfg)
 
     return data_files, scripts, conffiles, sysupgrade
 
