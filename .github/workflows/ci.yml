@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build and Test
+      - name: Build, Test and Package
         uses: ./.github/actions/build-test-package
         with:
           cov_module: packman
@@ -38,8 +38,8 @@ jobs:
       - name: Deploy and Re-index
         uses: ./.github/actions/deploy-packages
         with:
-          deploy_host: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
-          deploy_port: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
-          deploy_user: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
-          deploy_prefix: ${{ vars.DEPLOY_PREFIX || '/www/repo' }}
-          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY || vars.SSH_PRIVATE_KEY }}
+          deploy_host: ${{ vars.DEPLOY_HOST }}
+          deploy_port: ${{ vars.DEPLOY_PORT }}
+          deploy_user: ${{ vars.DEPLOY_USER }}
+          deploy_prefix: ${{ vars.DEPLOY_PREFIX }}
+          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY }}
