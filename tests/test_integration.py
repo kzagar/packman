@@ -118,14 +118,38 @@ def test_ipk_packager_build(tmp_path):
     data_content = read_tar_gz(ipk_files["data.tar.gz"])
     assert "usr/bin/test-cmd" in data_content
     assert data_content["usr/bin/test-cmd"] == b"echo hello"
+    assert "etc/uci-defaults/99-packman-test-pkg" in data_content
+    uci_script = data_content["etc/uci-defaults/99-packman-test-pkg"].decode()
+    assert "cmd1" in uci_script
+    assert "rm -f /etc/uci-defaults/99-packman-test-pkg" in uci_script
 
     # Verify control content
     control_content = read_tar_gz(ipk_files["control.tar.gz"])
     assert "control" in control_content
     assert b"Package: test-pkg" in control_content["control"]
-    # IPK periodic tasks are in postinst as cron entries
+    # IPK periodic tasks are now in uci-defaults, postinst should call it
     assert "postinst" in control_content
-    assert b"cmd1" in control_content["postinst"]
+    assert b"sh /etc/uci-defaults/99-packman-test-pkg" in control_content["postinst"]
+
+
+def test_ipk_sysupgrade(tmp_path):
+    """Test IPK sysupgrade persistence features."""
+    metadata = {"Package": "persist-pkg", "Version": "1.0.0", "_timestamp": 1234567890}
+    payload = {
+        "conffiles": ["/etc/config/persist-pkg"],
+        "sysupgrade": ["/etc/custom-file"],
+    }
+
+    pkg_path, _ = IpkPackager(metadata, payload).build(output_dir=tmp_path)
+    ipk_data = Path(pkg_path).read_bytes()
+    ipk_files = read_tar_gz(ipk_data)
+    data_content = read_tar_gz(ipk_files["data.tar.gz"])
+
+    uci_script = data_content["etc/uci-defaults/99-packman-persist-pkg"].decode()
+    assert "/etc/config/persist-pkg" in uci_script
+    assert "/etc/custom-file" in uci_script
+    assert "grep -qF" in uci_script
+    assert ">> /etc/sysupgrade.conf" in uci_script
 
 
 def test_packman_self_build(tmp_path):
