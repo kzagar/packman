@@ -3,7 +3,6 @@
 from pathlib import Path
 import tarfile
 import io
-import sys
 from unittest.mock import patch
 from packman.builder import DebPackager, IpkPackager, PeriodicTask
 from packman.cli import main
@@ -132,7 +131,6 @@ def test_ipk_packager_build(tmp_path):
 def test_packman_self_build(tmp_path):
     """Test that packman can build itself and the package contains expected files."""
     # We use cli.main to simulate a real build
-    pyproject = Path("pyproject.toml").absolute()
     with (
         patch("sys.argv", ["packman", "build", "--output-dir", str(tmp_path)]),
         patch("packman.cli.get_project_version") as mock_ver,
