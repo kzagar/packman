@@ -1,0 +1,92 @@
+name: 'Build and Test Package'
+description: 'Standardized job for linting, testing, and building packages.'
+
+inputs:
+  python_version_file:
+    description: 'Python version file'
+    default: 'pyproject.toml'
+  cov_module:
+    description: 'Module to measure coverage for'
+    required: true
+  cov_fail_under:
+    description: 'Minimum coverage percent'
+    default: '60'
+  package_artifact_name:
+    description: 'Name for the package artifact'
+    required: true
+  coverage_artifact_name:
+    description: 'Name for the coverage report artifact'
+    default: 'coverage-report'
+  install_packman:
+    description: 'Whether to install packman tool'
+    default: 'false'
+  gh_pat:
+    description: 'GitHub PAT for private repo access'
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version-file: ${{ inputs.python_version_file }}
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        enable-cache: true
+
+    - name: Install dependencies
+      shell: bash
+      run: uv sync --group dev
+
+    - name: Lint with pylint
+      shell: bash
+      run: uv run pylint src tests
+
+    - name: Check formatting with black
+      shell: bash
+      run: uv run black --check .
+
+    - name: Run tests with pytest and coverage
+      shell: bash
+      run: |
+        uv run pytest --cov=${{ inputs.cov_module }} --cov-report=xml --cov-report=term --cov-fail-under=${{ inputs.cov_fail_under }} tests/
+
+    - name: Upload coverage report
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.coverage_artifact_name }}
+        path: coverage.xml
+
+    - name: Checkout packman
+      if: ${{ inputs.install_packman == 'true' }}
+      uses: actions/checkout@v4
+      with:
+        repository: kzagar/packman
+        token: ${{ inputs.gh_pat }}
+        path: packman-tool
+        persist-credentials: false
+
+    - name: Install packman
+      if: ${{ inputs.install_packman == 'true' }}
+      shell: bash
+      run: uv tool install ./packman-tool
+
+    - name: Build packages
+      shell: bash
+      run: |
+        if [ "${{ inputs.install_packman }}" = "true" ]; then
+          packman build
+        else
+          uv run packman build
+        fi
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.package_artifact_name }}
+        path: |
+          *.deb
+          *.ipk

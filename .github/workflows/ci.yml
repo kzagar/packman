@@ -12,91 +12,34 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version-file: "pyproject.toml"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-
-      - name: Install dependencies
-        run: uv sync --group dev
-
-      - name: Lint with pylint
-        run: uv run pylint src tests
-
-      - name: Check formatting with black
-        run: uv run black --check .
-
-      - name: Run tests with pytest and coverage
-        run: |
-          uv run pytest --cov=packman --cov-report=xml --cov-report=term --cov-fail-under=60 tests/
-
-      - name: Upload coverage report
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: coverage.xml
-
   build:
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Build and Test
+        uses: ./.github/actions/build-test-package
         with:
-          python-version-file: "pyproject.toml"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Build packages
-        run: uv run packman build
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: packman-packages
-          path: |
-            *.deb
-            *.ipk
+          cov_module: packman
+          package_artifact_name: packman-packages
 
   release:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
           name: packman-packages
 
-      - name: Install SSH Key
-        uses: shimataro/ssh-key-action@v2
-        with:
-          key: ${{ secrets.SSH_PRIVATE_KEY || vars.SSH_PRIVATE_KEY }}
-          known_hosts: "ignored"
-          if_key_exists: fail
-
-      - name: Add known host
-        run: ssh-keyscan -p ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }} ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }} >> ~/.ssh/known_hosts
-
       - name: Deploy and Re-index
-        run: |
-          PREFIX="${{ vars.DEPLOY_PREFIX || '/www/repo' }}"
-          IPKS=(*.ipk)
-          DEBS=(*.deb)
-          scp -O -P ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }} "${DEBS[@]}" ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}:"$PREFIX/apt/"
-          scp -O -P ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }} "${IPKS[@]}" ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}:"$PREFIX/opkg/"
-          REMOTE_IPKS=$(printf " $PREFIX/opkg/%s" "${IPKS[@]}")
-          ssh -p ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }} ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }} "opkg install --force-reinstall $REMOTE_IPKS && repo-indexer $PREFIX/opkg && repo-indexer $PREFIX/apt"
+        uses: ./.github/actions/deploy-packages
+        with:
+          deploy_host: ${{ secrets.DEPLOY_HOST || vars.DEPLOY_HOST }}
+          deploy_port: ${{ secrets.DEPLOY_PORT || vars.DEPLOY_PORT }}
+          deploy_user: ${{ secrets.DEPLOY_USER || vars.DEPLOY_USER }}
+          deploy_prefix: ${{ vars.DEPLOY_PREFIX || '/www/repo' }}
+          ssh_private_key: ${{ secrets.SSH_PRIVATE_KEY || vars.SSH_PRIVATE_KEY }}

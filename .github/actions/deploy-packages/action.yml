@@ -1,0 +1,61 @@
+name: 'Deploy and Re-index Packages'
+description: 'Deploys .deb and .ipk packages to a remote server and runs repo-indexer.'
+
+inputs:
+  deploy_host:
+    description: 'Remote host to deploy to'
+    required: true
+  deploy_port:
+    description: 'Remote SSH port'
+    required: true
+    default: '22'
+  deploy_user:
+    description: 'Remote SSH user'
+    required: true
+  deploy_prefix:
+    description: 'Remote directory prefix'
+    required: false
+    default: '/www/repo'
+  ssh_private_key:
+    description: 'SSH private key for authentication'
+    required: true
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install SSH Key
+      uses: shimataro/ssh-key-action@v2
+      with:
+        key: ${{ inputs.ssh_private_key }}
+        known_hosts: "ignored"
+        if_key_exists: fail
+
+    - name: Add known host
+      shell: bash
+      run: |
+        mkdir -p ~/.ssh
+        ssh-keyscan -p ${{ inputs.deploy_port }} ${{ inputs.deploy_host }} >> ~/.ssh/known_hosts
+
+    - name: Deploy and Re-index
+      shell: bash
+      run: |
+        PREFIX="${{ inputs.deploy_prefix }}"
+        IPKS=(*.ipk)
+        DEBS=(*.deb)
+
+        # Ensure shell globbing doesn't return the pattern if no files match
+        shopt -s nullglob
+        IPKS=(*.ipk)
+        DEBS=(*.deb) shopt -u nullglob
+
+        if [ ${#DEBS[@]} -gt 0 ]; then
+          scp -O -P ${{ inputs.deploy_port }} "${DEBS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apt/"
+        fi
+
+        if [ ${#IPKS[@]} -gt 0 ]; then
+          scp -O -P ${{ inputs.deploy_port }} "${IPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/opkg/"
+          REMOTE_IPKS=$(printf " $PREFIX/opkg/%s" "${IPKS[@]}")
+          ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "opkg install --force-reinstall $REMOTE_IPKS && repo-indexer $PREFIX/opkg && repo-indexer $PREFIX/apt"
+        else
+          ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer $PREFIX/opkg && repo-indexer $PREFIX/apt"
+        fi
