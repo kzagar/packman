@@ -1,6 +1,8 @@
 """Tests for packman utilities."""
 
-from packman.utils import get_deterministic_schedule, to_unix
+import io
+import tarfile
+from packman.utils import get_deterministic_schedule, to_unix, create_tar_from_buffer
 
 
 def test_to_unix():
@@ -49,3 +51,39 @@ def test_night_preference():
     percentage = (night_count / total) * 100
     print(f"Night percentage: {percentage}%")
     assert 75 <= percentage <= 85
+
+
+def test_create_tar_from_buffer_version_stamping():
+    """Test that __version__ is replaced in .py files."""
+    files = {
+        "test.py": '__version__ = "VERSION_NOT_SET"\nprint("hello")',
+        "other.txt": '__version__ = "VERSION_NOT_SET"',
+    }
+    version = "1.2.3"
+    tar_data = create_tar_from_buffer(files, version=version)
+
+    with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:gz") as tar:
+        # Check test.py
+        f = tar.extractfile("test.py")
+        content = f.read().decode("utf-8")
+        assert f'__version__ = "{version}"' in content
+        assert 'print("hello")' in content
+
+        # Check other.txt (should NOT be replaced)
+        f = tar.extractfile("other.txt")
+        content = f.read().decode("utf-8")
+        assert '__version__ = "VERSION_NOT_SET"' in content
+
+
+def test_create_tar_from_buffer_version_stamping_single_quotes():
+    """Test that __version__ with single quotes is also replaced."""
+    files = {
+        "test.py": "__version__ = '0.0.0'",
+    }
+    version = "2.0.0"
+    tar_data = create_tar_from_buffer(files, version=version)
+
+    with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:gz") as tar:
+        f = tar.extractfile("test.py")
+        content = f.read().decode("utf-8")
+        assert f'__version__ = "{version}"' in content

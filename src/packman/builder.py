@@ -211,6 +211,7 @@ class DebPackager(BasePackager):
             data_files,
             mtime=self.timestamp,
             executable_patterns=self.executable_patterns,
+            version=self.version,
         )
 
         create_ar_archive(
@@ -311,6 +312,7 @@ fi
             data_files,
             mtime=self.timestamp,
             executable_patterns=self.executable_patterns,
+            version=self.version,
         )
 
         with tarfile.open(str(output_path), "w:gz", format=tarfile.GNU_FORMAT) as ipk:

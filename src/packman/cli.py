@@ -6,6 +6,7 @@ from pathlib import Path
 
 import tomllib
 
+from . import __version__ as packman_version
 from .builder import DebPackager, IpkPackager, PeriodicTask
 from .deployer import Deployer
 from .utils import get_project_version, to_unix
@@ -151,13 +152,9 @@ def _build_pkg(pkg_cfg, base_dir, context):
             deps = pkg_cfg["depends"]
             metadata["Depends"] = deps.get("deb") if isinstance(deps, dict) else deps
 
-        path, built = DebPackager(metadata=metadata, payload=payload).build(
+        path, _ = DebPackager(metadata=metadata, payload=payload).build(
             force=args.force, output_dir=args.output_dir
         )
-        if built:
-            print(f"Built DEB: {path}")
-        else:
-            print(f"Skipped DEB (up to date): {path}")
         context["built_packages"][name] = (path, "deb")
     if "ipk" in types or "opk" in types:
         p_type = "ipk" if "ipk" in types else "opk"
@@ -181,7 +178,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
             deps = pkg_cfg["depends"]
             metadata["Depends"] = deps.get(p_type) if isinstance(deps, dict) else deps
 
-        path, built = IpkPackager(metadata=metadata, payload=payload).build(
+        path, _ = IpkPackager(metadata=metadata, payload=payload).build(
             force=args.force, output_dir=args.output_dir
         )
         context["built_packages"][name] = (path, p_type)
@@ -244,8 +241,8 @@ def build_command(args):
 def main():
     """Main entry point."""
     pyproject_path = find_pyproject()
-    version = "0.0.0"
-    if pyproject_path:
+    version = packman_version
+    if version == "VERSION_NOT_SET" and pyproject_path:
         version, _ = get_project_version(pyproject_path)
 
     base_parser = argparse.ArgumentParser(add_help=False)

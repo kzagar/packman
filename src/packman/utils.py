@@ -4,6 +4,7 @@ import datetime
 import hashlib
 import io
 import os
+import re
 import subprocess
 import tarfile
 import time
@@ -44,9 +45,9 @@ def reset_tar_info(tarinfo):
     return tarinfo
 
 
-def create_tar_from_buffer(files, mtime=None, executable_patterns=None):
+def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=None):
     """Creates a tar.gz in memory from a dict of {path: content_or_path}."""
-    # pylint: disable=too-many-locals
+    # pylint: disable=too-many-locals,too-many-statements
     buffer = io.BytesIO()
     added_dirs = set()
     arc_mtime = mtime or int(time.time())
@@ -61,6 +62,54 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None):
             or path.endswith(".sh")
             or any(p in path for p in patterns)
         )
+
+    def process_python_content(content):
+        """Replaces __version__ in python content."""
+        if not version:
+            return content
+        text = content
+        if isinstance(content, bytes):
+            try:
+                text = content.decode("utf-8")
+            except UnicodeDecodeError:
+                return content  # Not a valid UTF-8 python file, skip
+
+        # Regex to match __version__ = "..." or '...'
+        pattern = r'(__version__\s*=\s*)(["\'])(?:(?!\2).)*\2'
+        replacement = rf'\1"{version}"'
+        new_text = re.sub(pattern, replacement, text)
+
+        if isinstance(content, bytes):
+            return new_text.encode("utf-8")
+        return new_text
+
+    def is_python(path, content):
+        """Determines if a file is a Python file."""
+        if path.endswith(".py"):
+            return True
+        if isinstance(content, Path) and content.suffix == ".py":
+            return True
+
+        # Check shebang
+        text_head = ""
+        if isinstance(content, (str, bytes)):
+            text_head = content[:100]
+            if isinstance(text_head, bytes):
+                try:
+                    text_head = text_head.decode("utf-8", errors="ignore")
+                except Exception:  # pylint: disable=broad-except
+                    return False
+        elif isinstance(content, Path):
+            try:
+                with open(content, "r", encoding="utf-8", errors="ignore") as f:
+                    text_head = f.read(100)
+            except Exception:  # pylint: disable=broad-except
+                pass
+
+        if text_head.startswith("#!") and "python" in text_head.splitlines()[0]:
+            return True
+
+        return False
 
     def local_reset_tar_info(tarinfo):
         """Resets uid/gid and sets permissions based on patterns."""
@@ -91,6 +140,8 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None):
                     added_dirs.add(parent)
 
             if isinstance(content, (str, bytes)) and not isinstance(content, Path):
+                if is_python(path, content):
+                    content = process_python_content(content)
                 if isinstance(content, str):
                     content = content.encode("utf-8")
                 info = tarfile.TarInfo(name=path)
@@ -102,7 +153,27 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None):
                 tar.addfile(info, io.BytesIO(content))
             else:
                 # content is a local path
-                tar.add(str(content), arcname=path, filter=local_reset_tar_info)
+                if is_python(path, content):
+                    try:
+                        with open(
+                            content, "r", encoding="utf-8", errors="replace"
+                        ) as f:
+                            text = f.read()
+                        # Ensure Unix line endings
+                        text = text.replace("\r\n", "\n")
+                        new_content = process_python_content(text).encode("utf-8")
+                        info = tarfile.TarInfo(name=path)
+                        info.size = len(new_content)
+                        info.mtime = arc_mtime
+                        info.mode = 0o755 if should_be_executable(path) else 0o644
+                        info.uid = info.gid = 0
+                        info.uname = info.gname = "root"
+                        tar.addfile(info, io.BytesIO(new_content))
+                    except Exception:  # pylint: disable=broad-except
+                        # Fallback to standard add if processing fails
+                        tar.add(str(content), arcname=path, filter=local_reset_tar_info)
+                else:
+                    tar.add(str(content), arcname=path, filter=local_reset_tar_info)
     return buffer.getvalue()
 
 
