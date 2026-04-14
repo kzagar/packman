@@ -1,0 +1,131 @@
+# Packman
+
+Consolidated package management tool for building Debian (.deb) and OpenWrt (.ipk) packages.
+
+## Features
+
+- **Single Configuration**: Define multiple packages in a single `pyproject.toml`.
+- **Advanced Scheduling**: Supports `deterministic-hourly`, `deterministic-daily`, and `deterministic-weekly` schedules. 
+  - Daily and weekly schedules favor night time (11 PM - 5 AM) with an 80% probability.
+- **CI/CD Friendly**: Designed for automation with consistent versioning and stable builds.
+
+## Installation
+
+```bash
+uv tool install .
+```
+
+To force-reinstall after changes:
+```bash
+uv tool install --force .
+```
+
+## Usage
+
+### Building Packages
+
+Define your packages in `pyproject.toml`:
+
+```toml
+[tool.packman]
+maintainer = "Your Name <you@example.com>"
+types = ["deb", "ipk"]
+
+[[tool.packman.package]]
+name = "my-package"
+description = "A sample package"
+# types = ["ipk"] # Optional override
+
+[tool.packman.package.files]
+"src/my_app" = "/usr/share/my-app"
+
+[[tool.packman.package.periodic_task]]
+name = "daily-sync"
+command = "/usr/bin/my-app sync"
+schedule = "deterministic-daily"
+
+[tool.packman.package.scripts.deb]
+postinst = "scripts/postinst-deb"
+
+[tool.packman.package.scripts.ipk]
+postinst = "scripts/postinst-ipk"
+```
+
+Then run:
+
+```bash
+packman
+```
+
+## Scheduling Logic
+
+Packman supports deterministic schedules based on the task name hash:
+- `deterministic-hourly`: Random minute (0-59).
+- `deterministic-daily`: Random minute and hour. Hours 23, 0, 1, 2, 3, 4 have an 80% weight.
+- `deterministic-weekly`: Random minute, hour (night-weighted), and day of the week.
+
+## Deployment
+
+Packman can automate the deployment of built packages to remote hosts using the `--deploy` flag.
+
+### usage
+
+```bash
+packman --deploy [--reinstall]
+```
+
+This command will:
+1. Build (or skip if up-to-date) all packages defined in `pyproject.toml`.
+2. Look for a `packman.toml` file in the current directory.
+3. Transfer, install, and run post-install scripts on the configured hosts.
+
+The optional `--reinstall` flag forces the reinstallation of packages even if the same version is already installed (uses `--force-all` for DEB and `--force-reinstall` for IPK).
+
+### packman.toml
+
+The deployment configuration defines hosts and which packages should be deployed to them.
+
+```toml
+# Host definitions
+[hosts.router]
+addr = "192.0.2.1"
+port = 2222
+user = "root"
+type = "ipk" # or "deb"
+# scp_args = ["-scp"] # Optional
+
+[hosts.cloud-vm]
+putty_id = "my-cloud-vm" # Use Putty session name on Windows
+type = "deb"
+
+# Package to host mapping
+[package.my-package]
+hosts = ["router", "cloud-vm"]
+script = "my-app --version" # Optional post-install script
+```
+
+**OS-Aware Connections**:
+- On **Windows**: Packman uses `plink` and `pscp`. If `putty_id` is specified, it uses that session. For `ipk` types, it automatically adds the `-scp` flag to `pscp`.
+- On **Linux/macOS**: Packman uses standard `ssh` and `scp`.
+
+## Development
+
+Ensure you have `uv` installed.
+
+### Setup
+```bash
+uv sync
+```
+
+### Running Local Checks
+
+```bash
+# 1. Linting (must be 10/10)
+uv run pylint src tests
+
+# 2. Formatting
+uv run black .
+
+# 3. Unit tests & Coverage (must be > 60%)
+uv run pytest --cov=packman --cov-fail-under=60 tests/
+```

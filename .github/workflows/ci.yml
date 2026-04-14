@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: "pyproject.toml"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --group dev
+
+      - name: Lint with pylint
+        run: uv run pylint src tests
+
+      - name: Check formatting with black
+        run: uv run black --check .
+
+      - name: Run tests with pytest and coverage
+        run: |
+          uv run pytest --cov=packman --cov-report=xml --cov-report=term --cov-fail-under=60 tests/
+
+      - name: Build packages
+        run: uv run packman build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: packman-packages
+          path: |
+            *.deb
+            *.ipk
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml

@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONPATH=$PYTHONPATH:/usr/share/packman
+python3 -m packman.cli "$@"

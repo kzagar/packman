@@ -1,0 +1,224 @@
+"""Utility functions for packman."""
+
+import datetime
+import hashlib
+import io
+import os
+import subprocess
+import tarfile
+import time
+from pathlib import Path
+
+import tomllib
+
+
+def to_unix(content):
+    """Converts line endings to LF and returns as string (or bytes)."""
+    if isinstance(content, Path):
+        with open(content, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    elif isinstance(content, str):
+        text = content
+    elif isinstance(content, bytes):
+        return content.replace(b"\r\n", b"\n")
+    else:
+        return content
+    return text.replace("\r\n", "\n")
+
+
+def reset_tar_info(tarinfo):
+    """Resets uid/gid and sets default permissions for tar entries."""
+    tarinfo.uid = tarinfo.gid = 0
+    tarinfo.uname = tarinfo.gname = "root"
+    # Set permissions: 755 for directories and common executables, 644 for others
+    if (
+        tarinfo.isdir()
+        or tarinfo.name.startswith("usr/bin/")
+        or tarinfo.name.startswith("etc/init.d/")
+        or "/dnsapi/" in tarinfo.name
+        or ".sh" in tarinfo.name
+    ):
+        tarinfo.mode = 0o755
+    else:
+        tarinfo.mode = 0o644
+    return tarinfo
+
+
+def create_tar_from_buffer(files, mtime=None, executable_patterns=None):
+    """Creates a tar.gz in memory from a dict of {path: content_or_path}."""
+    # pylint: disable=too-many-locals
+    buffer = io.BytesIO()
+    added_dirs = set()
+    arc_mtime = mtime or int(time.time())
+    patterns = executable_patterns or []
+
+    def should_be_executable(path):
+        """Checks if a path should have executable permissions."""
+        return (
+            path.startswith("usr/bin/")
+            or path.startswith("etc/init.d/")
+            or path in ("postinst", "prerm", "postrm", "preinst")
+            or path.endswith(".sh")
+            or any(p in path for p in patterns)
+        )
+
+    def local_reset_tar_info(tarinfo):
+        """Resets uid/gid and sets permissions based on patterns."""
+        tarinfo.uid = tarinfo.gid = 0
+        tarinfo.uname = tarinfo.gname = "root"
+        if tarinfo.isdir() or should_be_executable(tarinfo.name):
+            tarinfo.mode = 0o755
+        else:
+            tarinfo.mode = 0o644
+        return tarinfo
+
+    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+        # Sort files to ensure stable archive
+        for path in sorted(files.keys()):
+            content = files[path]
+            # Ensure parent directories are present
+            parts = path.split("/")
+            for i in range(1, len(parts)):
+                parent = "/".join(parts[:i])
+                if parent not in added_dirs:
+                    dir_info = tarfile.TarInfo(name=parent)
+                    dir_info.type = tarfile.DIRTYPE
+                    dir_info.mode = 0o755
+                    dir_info.mtime = arc_mtime
+                    dir_info.uid = dir_info.gid = 0
+                    dir_info.uname = dir_info.gname = "root"
+                    tar.addfile(dir_info)
+                    added_dirs.add(parent)
+
+            if isinstance(content, (str, bytes)) and not isinstance(content, Path):
+                if isinstance(content, str):
+                    content = content.encode("utf-8")
+                info = tarfile.TarInfo(name=path)
+                info.size = len(content)
+                info.mtime = arc_mtime
+                info.mode = 0o755 if should_be_executable(path) else 0o644
+                info.uid = info.gid = 0
+                info.uname = info.gname = "root"
+                tar.addfile(info, io.BytesIO(content))
+            else:
+                # content is a local path
+                tar.add(str(content), arcname=path, filter=local_reset_tar_info)
+    return buffer.getvalue()
+
+
+def create_ar_archive(filename, files, mtime=None):
+    """Creates a Debian-compatible 'ar' archive."""
+    arc_mtime = mtime or int(time.time())
+    with open(filename, "wb") as f:
+        f.write(b"!<arch>\n")
+        for name, content in files:
+            # ar header: 60 bytes
+            header = f"{name:<16}{arc_mtime:<12}{0:<6}{0:<6}{0o100644:<8o}{len(content):<10}\x60\n"
+            f.write(header.encode("ascii"))
+            f.write(content)
+            if len(content) % 2 != 0:
+                f.write(b"\n")
+
+
+def _get_max_mtime(base_dir, status_output, commit_ts):
+    """Finds the latest mtime among changed/untracked files."""
+    max_mtime = commit_ts
+    for line in status_output.splitlines():
+        if len(line) < 4:
+            continue
+        # Line format: "XY path" or "XY path -> newpath"
+        path_part = line[3:].split(" -> ")[-1].strip('"')
+        full_path = base_dir / path_part
+        if full_path.exists():
+            try:
+                max_mtime = max(max_mtime, os.path.getmtime(full_path))
+            except OSError:
+                pass
+    return int(max_mtime)
+
+
+def get_project_version(pyproject_path):
+    """Determines the project version and stable timestamp."""
+    base_dir = Path(pyproject_path).parent
+
+    def get_git_output(args):
+        try:
+            return subprocess.check_output(
+                args, cwd=base_dir, stderr=subprocess.DEVNULL, text=True
+            ).strip()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return None
+
+    # Get last commit timestamp as baseline
+    ts_str = get_git_output(["git", "log", "-1", "--format=%ct"])
+    commit_ts = int(ts_str) if ts_str else int(time.time())
+
+    # Check for changes
+    status_output = get_git_output(["git", "status", "--porcelain"])
+    timestamp_int = (
+        _get_max_mtime(base_dir, status_output, commit_ts)
+        if status_output
+        else commit_ts
+    )
+
+    timestamp_str = datetime.datetime.fromtimestamp(
+        timestamp_int, tz=datetime.timezone.utc
+    ).strftime("%Y%m%d.%H%M%S")
+
+    # Try finding version in pyproject.toml
+    base_version = "0.1.0"
+    if pyproject_path.exists():
+        try:
+            with open(pyproject_path, "rb") as f:
+                data = tomllib.load(f)
+                base_version = data.get("project", {}).get("version", base_version)
+        except (ImportError, KeyError, ValueError):
+            pass
+
+    # Try finding exact tag on HEAD
+    exact_tag = get_git_output(["git", "describe", "--tags", "--exact-match"])
+    if exact_tag and not status_output:
+        version = exact_tag
+    else:
+        version = f"{base_version}+{timestamp_str}"
+
+    if version.startswith("v"):
+        version = version[1:]
+
+    return version, timestamp_int
+
+
+def get_deterministic_schedule(name, sched_type="hourly"):
+    """Calculates a deterministic cron schedule for a given name and type.
+
+    Types:
+    - hourly: picks a fixed minute.
+    - daily: picks fixed minute and hour (80% chance for 23:00-05:00).
+    - weekly: picks fixed minute, hour (80% chance for night), and day of week.
+    """
+
+    def get_hash(salt):
+        return int(hashlib.md5((name + salt).encode()).hexdigest(), 16)
+
+    sched_min = get_hash("") % 60
+
+    if sched_type == "hourly":
+        return {"min": str(sched_min)}
+
+    # Hour selection with 80% night preference (23, 0, 1, 2, 3, 4)
+    h_seed = get_hash("hour") % 100
+    if h_seed < 80:
+        hour = [23, 0, 1, 2, 3, 4][get_hash("night") % 6]
+    else:
+        hour = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22][
+            get_hash("day") % 18
+        ]
+
+    if sched_type == "daily":
+        return {"min": str(sched_min), "hour": str(hour)}
+
+    if sched_type == "weekly":
+        dow = get_hash("dow") % 7
+        return {"min": str(sched_min), "hour": str(hour), "dow": str(dow)}
+
+    return {"min": str(sched_min)}
