@@ -2,6 +2,9 @@
 
 import io
 import tarfile
+import random
+import string
+from collections import Counter
 from packman.utils import get_deterministic_schedule, to_unix, create_tar_from_buffer
 
 
@@ -51,6 +54,47 @@ def test_night_preference():
     percentage = (night_count / total) * 100
     print(f"Night percentage: {percentage}%")
     assert 75 <= percentage <= 85
+
+
+def test_deterministic_schedule_distribution():
+    """Generates 1000 random names and checks the distribution of minutes and hours."""
+    total = 1000
+    minutes = []
+    hours = []
+    night_count = 0
+
+    for _ in range(total):
+        # Generate a random name
+        name = "".join(random.choices(string.ascii_letters + string.digits, k=10))
+        s = get_deterministic_schedule(name, sched_type="daily")
+
+        minute = int(s["min"])
+        hour = int(s["hour"])
+
+        minutes.append(minute)
+        hours.append(hour)
+
+        if hour in [23, 0, 1, 2, 3, 4]:
+            night_count += 1
+
+    # 1. Check Minute Distribution (should be roughly uniform 0-59)
+    # Expected count for each minute is 1000/60 ~ 16.6
+    min_counts = Counter(minutes)
+    # Allowing some noise, but all minutes should probably be hit at least once for 1000 samples
+    # but statistical variance might leave some empty.
+    # More importantly, check that it's within 0-59
+    assert all(0 <= m < 60 for m in minutes)
+    assert len(min_counts) > 40  # Broad check for variety
+
+    # 2. Check Hour Distribution (80% night preference)
+    night_percentage = (night_count / total) * 100
+    assert 75 <= night_percentage <= 85
+
+    # 3. Check Determinism
+    name = "fixed-name"
+    s1 = get_deterministic_schedule(name, sched_type="weekly")
+    s2 = get_deterministic_schedule(name, sched_type="weekly")
+    assert s1 == s2
 
 
 def test_create_tar_from_buffer_version_stamping():
