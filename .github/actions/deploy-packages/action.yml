@@ -46,7 +46,10 @@ runs:
         # Ensure shell globbing doesn't return the pattern if no files match
         shopt -s nullglob
         IPKS=(*.ipk)
-        DEBS=(*.deb) shopt -u nullglob
+        DEBS=(*.deb)
+        shopt -u nullglob
+
+        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p $PREFIX/apt $PREFIX/opkg"
 
         if [ ${#DEBS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${DEBS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apt/"
