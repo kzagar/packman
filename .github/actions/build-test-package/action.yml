@@ -28,12 +28,12 @@ runs:
   using: "composite"
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version-file: ${{ inputs.python_version_file }}
 
     - name: Install uv
-      uses: astral-sh/setup-uv@v5
+      uses: astral-sh/setup-uv@v8.1.0
       with:
         enable-cache: true
 
@@ -55,14 +55,14 @@ runs:
         uv run pytest --cov=${{ inputs.cov_module }} --cov-report=xml --cov-report=term --cov-fail-under=${{ inputs.cov_fail_under }} tests/
 
     - name: Upload coverage report
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.coverage_artifact_name }}
         path: coverage.xml
 
     - name: Checkout packman
       if: ${{ inputs.install_packman == 'true' }}
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
       with:
         repository: kzagar/packman
         token: ${{ inputs.gh_pat }}
@@ -84,7 +84,7 @@ runs:
         fi
 
     - name: Upload artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.package_artifact_name }}
         path: |
