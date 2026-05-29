@@ -20,15 +20,26 @@ Packages built with packman are hosted at `https://repo.example.com/repo/apt` (a
 
 ### Importing the Repository Signing Key
 
-To verify package signatures and avoid "Missing key ...." errors, import the repository's GPG key:
+To verify package signatures and avoid "Missing key 0000000000000000" errors, import the repository's GPG key.
+
+**Option 1: Using apt-key (older systems):**
 
 ```bash
-# Download the public key from the repository
-curl -fsSL https://repo.example.com/repo/apt/repo.gpg | sudo tee /usr/share/keyrings/example-repo-archive-keyring.gpg > /dev/null
+curl -fsSL https://repo.example.com/repo/apt/repo.gpg | sudo apt-key add -
+sudo apt-key list | grep -i example
+```
+
+**Option 2: Modern APT with signed-by (Ubuntu 22.04+):**
+
+```bash
+# Download and convert to binary format (required for signed-by)
+curl -fsSL https://repo.example.com/repo/apt/repo.gpg | sudo gpg --dearmor -o /usr/share/keyrings/example-repo-archive-keyring.gpg
 
 # Verify the key ID (should be 0000000000000000)
-gpg --import --import-options show-only /usr/share/keyrings/example-repo-archive-keyring.gpg
+sudo gpg --show-keys /usr/share/keyrings/example-repo-archive-keyring.gpg
 ```
+
+**Note:** The key *must* be dearmored (converted to binary `.gpg` format) for the `signed-by=` directive in sources.list to work.
 
 ### Adding the Repository Source
 
