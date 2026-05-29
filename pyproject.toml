@@ -1,6 +1,6 @@
 [project]
 name = "packman"
-version = "0.1.0"
+version = "0.1.1"
 description = "Consolidated package management tool for DEB and IPK"
 readme = "README.md"
 authors = [
