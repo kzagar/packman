@@ -93,9 +93,9 @@ python3 -m my_app.main "$@"
 
 Packman automatically handles persistence of configuration files and tasks across system upgrades (e.g., `sysupgrade` on OpenWRT).
 
-- **Files**: Any files listed in `conffiles` and the `sysupgrade` key in `pyproject.toml` are automatically added to `/etc/sysupgrade.conf` during installation.
-- **Tasks**: Periodic tasks are registered via an `/etc/uci-defaults/` hook. OpenWRT executes these hooks once after a firmware flash to restore system state.
-- **Idempotency**: All registration scripts follow OpenWRT best practices, including idempotency checks and self-deletion after successful execution.
+- **Files**: Any files listed in `conffiles` and the `sysupgrade` key in `pyproject.toml` are automatically added to `/etc/sysupgrade.conf` during installation, via a self-deleting `/etc/uci-defaults/` hook that runs on first boot after a firmware flash.
+- **Cron Tasks**: Periodic task cron entries are written directly by the `postinst` script into `/etc/crontabs/root` (using an idempotent `grep -qF || echo >> ...` check). This avoids the uci-defaults self-deletion race and ensures the entry is present immediately after installation.
+- **Cron Persistence Caveat**: `/etc/crontabs/root` is **not** automatically preserved across `sysupgrade`. After a firmware upgrade, packages must be reinstalled (which re-runs `postinst`) to restore cron entries. If you want the file preserved without reinstalling, add `/etc/crontabs/root` manually to `/etc/sysupgrade.conf`.
 
 For more information, see:
 - [OpenWRT Sysupgrade Technical Reference](https://openwrt.org/docs/techref/sysupgrade)

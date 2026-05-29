@@ -118,18 +118,17 @@ def test_ipk_packager_build(tmp_path):
     data_content = read_tar_gz(ipk_files["data.tar.gz"])
     assert "usr/bin/test-cmd" in data_content
     assert data_content["usr/bin/test-cmd"] == b"echo hello"
-    assert "etc/uci-defaults/99-packman-test-pkg" in data_content
-    uci_script = data_content["etc/uci-defaults/99-packman-test-pkg"].decode()
-    assert "cmd1" in uci_script
-    assert "rm -f /etc/uci-defaults/99-packman-test-pkg" in uci_script
+    # No conffiles → no uci-defaults needed (cron is in postinst directly)
+    assert "etc/uci-defaults/99-packman-test-pkg" not in data_content
 
     # Verify control content
     control_content = read_tar_gz(ipk_files["control.tar.gz"])
     assert "control" in control_content
     assert b"Package: test-pkg" in control_content["control"]
-    # IPK periodic tasks are now in uci-defaults, postinst should call it
+    # Cron entry is registered directly in postinst (not via uci-defaults)
     assert "postinst" in control_content
-    assert b"sh /etc/uci-defaults/99-packman-test-pkg" in control_content["postinst"]
+    assert b"cmd1" in control_content["postinst"]
+    assert b"/etc/crontabs/root" in control_content["postinst"]
 
 
 def test_ipk_sysupgrade(tmp_path):

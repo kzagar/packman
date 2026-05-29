@@ -58,6 +58,7 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=
         return (
             path.startswith("usr/bin/")
             or path.startswith("etc/init.d/")
+            or path.startswith("etc/uci-defaults/")
             or path in ("postinst", "prerm", "postrm", "preinst")
             or path.endswith(".sh")
             or any(p in path for p in patterns)

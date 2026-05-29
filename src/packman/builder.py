@@ -230,63 +230,49 @@ class IpkPackager(BasePackager):
     """Builder for OpenWrt (.ipk) packages."""
 
     def _prepare_tasks(self, scripts, data_files):
-        """Adds uci-defaults for tasks and persistence."""
-        uci_lines = ["#!/bin/sh\n"]
+        """Adds postinst cron registration and uci-defaults for sysupgrade persistence."""
+        postinst_parts = [scripts.get("postinst", "#!/bin/sh\n")]
 
-        # 1. Persistence (sysupgrade.conf)
-        # We auto-include all conffiles that are not in /etc/config/ (which are kept by default)
-        # Wait, actually safer to include all conffiles explicitly in sysupgrade.conf
-        # to ensure they are always tracked regardless of standard paths.
+        # Sysupgrade persistence via uci-defaults (only when there are files to persist)
         persist_files = sorted(list(set(self.sysupgrade + self.conffiles)))
         if persist_files:
-            uci_lines.append("# Persist files across sysupgrade")
-            uci_lines.append(f"for f in {' '.join(persist_files)}; do")
-            uci_lines.append("    if [ -f /etc/sysupgrade.conf ]; then")
-            uci_lines.append(
-                '        grep -qF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf'
-            )
-            uci_lines.append("    fi")
-            uci_lines.append("done\n")
+            uci_name = f"99-packman-{self.name}"
+            uci_path = f"etc/uci-defaults/{uci_name}"
+            uci_lines = [
+                "#!/bin/sh\n",
+                "# Persist files across sysupgrade",
+                f"for f in {' '.join(persist_files)}; do",
+                "    if [ -f /etc/sysupgrade.conf ]; then",
+                '        grep -qF "$f" /etc/sysupgrade.conf || echo "$f" >> /etc/sysupgrade.conf',
+                "    fi",
+                "done\n",
+                f"rm -f /{uci_path}",
+                "exit 0\n",
+            ]
+            data_files[uci_path] = "\n".join(uci_lines)
+            postinst_parts.append(f"if [ -f /{uci_path} ]; then\n    sh /{uci_path}\nfi")
 
-        # 2. Periodic Tasks (Cron)
+        # Periodic tasks: register cron entries directly in postinst
         if self.periodic_tasks:
-            uci_lines.append("# Register periodic tasks idempotently")
             for task in self.periodic_tasks:
                 cron_line = task.get_cron_line(include_user=False)
-                uci_lines.append(f"""
-if [ -f /etc/crontabs/root ]; then
-    grep -qF "{task.command}" /etc/crontabs/root || echo "{cron_line}" >> /etc/crontabs/root
-else
-    echo "{cron_line}" >> /etc/crontabs/root
-fi
-""")
-            uci_lines.append("/etc/init.d/cron reload\n")
+                postinst_parts.append(
+                    f'grep -qF "{task.command}" /etc/crontabs/root 2>/dev/null'
+                    f' || echo "{cron_line}" >> /etc/crontabs/root'
+                )
+            postinst_parts.append("/etc/init.d/cron reload 2>/dev/null || true")
 
-        # 3. Self-deletion and Exit
-        uci_name = f"99-packman-{self.name}"
-        uci_path = f"etc/uci-defaults/{uci_name}"
-        uci_lines.append(f"# Self-delete upon success\nrm -f /{uci_path}")
-        uci_lines.append("exit 0\n")
+        postinst_parts.append("exit 0")
+        scripts["postinst"] = "\n".join(postinst_parts) + "\n"
 
-        data_files[uci_path] = "\n".join(uci_lines)
-
-        # Update postinst to run uci-defaults immediately
-        orig_postinst = scripts.get("postinst", "#!/bin/sh\n")
-        scripts["postinst"] = (
-            orig_postinst
-            + f"\nif [ -x /{uci_path} ]; then\n    sh /{uci_path}\nfi\nexit 0\n"
-        )
-
-        # prerm logic (only for cron removal)
+        # prerm: remove cron entries
         prerm_parts = []
         for task in self.periodic_tasks:
-            prerm_parts.append(f"""
-if [ -f /etc/crontabs/root ]; then
-    sed -i '\\|{task.command}|d' /etc/crontabs/root
-fi
-""")
+            prerm_parts.append(
+                f"sed -i '\\|{task.command}|d' /etc/crontabs/root 2>/dev/null || true"
+            )
         if prerm_parts:
-            prerm_parts.append("/etc/init.d/cron reload\n")
+            prerm_parts.append("/etc/init.d/cron reload 2>/dev/null || true")
             orig_prerm = scripts.get("prerm", "#!/bin/sh\n")
             scripts["prerm"] = orig_prerm + "\n" + "\n".join(prerm_parts) + "\nexit 0\n"
 
