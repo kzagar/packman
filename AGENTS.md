@@ -6,10 +6,10 @@ To ensure project quality and avoid CI/CD pipeline failures, all AI agents and c
 Before committing any changes, you **MUST** run the full suite of local checks as documented in the **[Development](README.md#development)** section of the README.
 
 Key requirements for a successful commit:
-1. **Perfect Linting**: `pylint` must report a **10/10** score.
-2. **Formatting**: Code must be formatted with `black`.
-3. **Tests & Coverage**: All tests must pass, and total coverage must be above **60%**.
-4. **Build Integrity**: Packages must build successfully using `packman build`.
+1. **Perfect Linting**: `uv run pylint src tests` must report a **10/10** score.
+2. **Formatting**: `uv run black --check .` must pass (run `uv run black .` to fix).
+3. **Tests & Coverage**: `uv run pytest --cov=packman --cov-fail-under=60 tests/` must pass with coverage > 60%.
+4. **Build Integrity**: `packman build` must complete without errors.
 5. **Documentation**: Update `README.md` whenever user-level configuration or command-line interface changes.
 
 Refer to [README.md](README.md) for the exact commands and environment setup.

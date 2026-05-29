@@ -250,7 +250,9 @@ class IpkPackager(BasePackager):
                 "exit 0\n",
             ]
             data_files[uci_path] = "\n".join(uci_lines)
-            postinst_parts.append(f"if [ -f /{uci_path} ]; then\n    sh /{uci_path}\nfi")
+            postinst_parts.append(
+                f"if [ -f /{uci_path} ]; then\n    sh /{uci_path}\nfi"
+            )
 
         # Periodic tasks: register cron entries directly in postinst
         if self.periodic_tasks:
