@@ -13,3 +13,44 @@ Key requirements for a successful commit:
 5. **Documentation**: Update `README.md` whenever user-level configuration or command-line interface changes.
 
 Refer to [README.md](README.md) for the exact commands and environment setup.
+
+## APT Repository Configuration (Ubuntu/Debian)
+
+Packages built with packman are hosted at `https://repo.example.com/repo/apt` (aliased as `repo.example.com`).
+
+### Importing the Repository Signing Key
+
+To verify package signatures and avoid "Missing key ...." errors, import the repository's GPG key:
+
+```bash
+# Download the public key from the repository
+curl -fsSL https://repo.example.com/repo/apt/repo.gpg | sudo tee /usr/share/keyrings/example-repo-archive-keyring.gpg > /dev/null
+
+# Verify the key ID (should be 0000000000000000)
+gpg --import --import-options show-only /usr/share/keyrings/example-repo-archive-keyring.gpg
+```
+
+### Adding the Repository Source
+
+Create `/etc/apt/sources.list.d/example.sources` with:
+
+```
+Types: deb
+URIs: https://repo.example.com/repo/apt
+Suites: ./
+Signed-By: /usr/share/keyrings/example-repo-archive-keyring.gpg
+```
+
+Or use the legacy format in `/etc/apt/sources.list.d/example.list`:
+
+```
+deb [signed-by=/usr/share/keyrings/example-repo-archive-keyring.gpg] https://repo.example.com/repo/apt ./
+```
+
+Then update:
+
+```bash
+sudo apt update
+```
+
+**Note:** `repo.example.com` and `repo.example.com` are the same host; use the HTTPS URL for security.
