@@ -69,6 +69,92 @@ Then run:
 packman
 ```
 
+## Downloading Binaries from GitHub / GitLab Releases
+
+Packages can include binaries downloaded automatically from a GitHub or GitLab releases page. Add a `github_release` key to any `[[tool.packman.package]]` entry:
+
+```toml
+[[tool.packman.package]]
+name = "caddy"
+description = "Caddy Web Server"
+types = ["apk"]
+architecture = "aarch64_cortex-a53"
+
+[tool.packman.package.github_release]
+url = "https://github.com/caddyserver/caddy/releases"
+asset = "caddy_{version}_linux_{arch}.tar.gz"
+extract = "caddy"          # file to extract from the archive
+install = "/usr/bin/caddy" # destination inside the package
+# version = "v2.9.1"       # pin a specific release; omit for latest
+```
+
+The resolved release tag is automatically used as the package version (e.g. `2.11.3`), replacing the git-derived timestamp version.
+
+### Asset pattern placeholders
+
+| Placeholder | Replaced with |
+|---|---|
+| `{version}` | Release tag without `v` prefix (e.g. `2.11.3`) |
+| `{tag}` | Full release tag (e.g. `v2.11.3`) |
+| `{arch}` | Architecture mapped from the package `architecture` field |
+
+### Architecture mapping
+
+`{arch}` is resolved from the package `architecture` field using one of two style maps:
+
+| `arch_style` | `aarch64` / `aarch64_cortex-a53` | `x86_64` | `armv7` |
+|---|---|---|---|
+| `"go"` (default) | `arm64` | `amd64` | `arm` |
+| `"linux"` | `aarch64` | `x86_64` | `armv7` |
+
+Vendor-qualified names (e.g. `aarch64_cortex-a53`) are matched by stripping the vendor suffix. Set `arch_style = "linux"` for Alpine/OpenWrt-style asset names, or use `arch = "..."` to override completely:
+
+```toml
+[tool.packman.package.github_release]
+url = "..."
+asset = "tool_{version}_linux_{arch}.tar.gz"
+arch_style = "linux"   # use x86_64/aarch64 instead of amd64/arm64
+extract = "tool"
+install = "/usr/bin/tool"
+```
+
+### Repacking multiple files from an archive
+
+Use a `files` dict to extract and place several files from a single archive:
+
+```toml
+[tool.packman.package.github_release]
+url = "https://github.com/example/tool/releases"
+asset = "tool_{version}_linux_{arch}.tar.gz"
+
+[tool.packman.package.github_release.files]
+"tool"        = "/usr/bin/tool"
+"tool.conf"   = "/etc/tool/tool.conf"
+"LICENSE"     = "/usr/share/doc/tool/LICENSE"
+```
+
+Keys are matched against archive members by exact path, basename, or path suffix (e.g. `"bin/tool"` matches `tool-v2/bin/tool`).
+
+### GitLab releases
+
+GitLab release pages are supported with the same config:
+
+```toml
+[tool.packman.package.github_release]
+url = "https://gitlab.alpinelinux.org/alpine/apk-tools/-/releases"
+asset = "apk.static ({arch})"
+arch_style = "linux"
+install = "/usr/sbin/apk.static"
+```
+
+### Caching
+
+Assets are cached under `~/.local/share/packman/downloads/`. On subsequent builds the cached file is reused. Pass `--force` to re-download.
+
+### Signature verification (cosign)
+
+When a release contains a `{asset}.sig` and `{asset}.pem` asset pair (Sigstore keyless signing, used by projects like Caddy), packman verifies the signature automatically before caching using `cosign verify-blob`. If `cosign` is not installed a warning is printed and the download proceeds without verification.
+
 ## Command-Line Wrappers
 
 Packman can automatically generate shell wrappers for your Python modules and place them in `/usr/bin`. This is useful for exposing CLI tools installed in `/usr/share/`.
