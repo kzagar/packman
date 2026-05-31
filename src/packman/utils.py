@@ -1,6 +1,7 @@
 """Utility functions for packman."""
 
 import datetime
+import gzip
 import hashlib
 import io
 import os
@@ -45,7 +46,9 @@ def reset_tar_info(tarinfo):
     return tarinfo
 
 
-def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=None):
+def create_tar_from_buffer(
+    files, mtime=None, executable_patterns=None, version=None, strip_padding=False
+):
     """Creates a tar.gz in memory from a dict of {path: content_or_path}."""
     # pylint: disable=too-many-locals,too-many-statements
     buffer = io.BytesIO()
@@ -59,7 +62,19 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=
             path.startswith("usr/bin/")
             or path.startswith("etc/init.d/")
             or path.startswith("etc/uci-defaults/")
-            or path in ("postinst", "prerm", "postrm", "preinst")
+            or path
+            in (
+                "postinst",
+                "prerm",
+                "postrm",
+                "preinst",
+                ".post-install",
+                ".pre-install",
+                ".post-upgrade",
+                ".pre-upgrade",
+                ".post-deinstall",
+                ".pre-deinstall",
+            )
             or path.endswith(".sh")
             or any(p in path for p in patterns)
         )
@@ -122,7 +137,8 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=
             tarinfo.mode = 0o644
         return tarinfo
 
-    with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
+    mode = "w" if strip_padding else "w:gz"
+    with tarfile.open(fileobj=buffer, mode=mode, format=tarfile.GNU_FORMAT) as tar:
         # Sort files to ensure stable archive
         for path in sorted(files.keys()):
             content = files[path]
@@ -175,7 +191,12 @@ def create_tar_from_buffer(files, mtime=None, executable_patterns=None, version=
                         tar.add(str(content), arcname=path, filter=local_reset_tar_info)
                 else:
                     tar.add(str(content), arcname=path, filter=local_reset_tar_info)
-    return buffer.getvalue()
+    tar_bytes = buffer.getvalue()
+    if strip_padding:
+        if tar_bytes.endswith(b"\x00" * 1024):
+            tar_bytes = tar_bytes[:-1024]
+        return gzip.compress(tar_bytes)
+    return tar_bytes
 
 
 def create_ar_archive(filename, files, mtime=None):

@@ -9,7 +9,7 @@ from pathlib import Path
 class Deployer:
     """Handles deployment of packages to remote hosts."""
 
-    # pylint: disable=too-few-public-methods,too-many-locals
+    # pylint: disable=too-few-public-methods,too-many-locals,too-many-branches
 
     def __init__(self, config_path):
         """Initializes deployer with packman.toml config."""
@@ -71,7 +71,7 @@ class Deployer:
         scp_args = list(host.get("scp_args", []))
 
         if is_windows:
-            if host_type in ["ipk", "opk"] and "-scp" not in scp_args:
+            if host_type in ["ipk", "opk", "apk"] and "-scp" not in scp_args:
                 scp_args.append("-scp")
 
             base_cmd = ["pscp", "-batch"]
@@ -131,6 +131,10 @@ class Deployer:
                 if pkg_type == "deb":
                     force_flag = " --force-all" if reinstall else ""
                     install_cmd = f"dpkg -i{force_flag} {remote_name}"
+                elif pkg_type == "apk":
+                    if reinstall:
+                        self._run_cmd(f"apk del {pkg_name}", host_id)
+                    install_cmd = f"apk add --allow-untrusted {remote_name}"
                 else:
                     force_flag = " --force-reinstall" if reinstall else ""
                     install_cmd = f"opkg install{force_flag} {remote_name}"

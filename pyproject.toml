@@ -22,17 +22,18 @@ packages = ["src/packman"]
 [tool.packman]
 maintainer = "Klemen Zagar <kzagar@gmail.com>"
 section = "net"
-types = ["deb", "ipk"]
+types = ["deb", "ipk", "apk"]
 
 [[tool.packman.package]]
 name = "packman"
 description = "Consolidated package management tool"
 depends.ipk = "python3-light"
+depends.apk = "python3-light"
 depends.deb = "python3"
-types = ["deb", "ipk"]
+types = ["deb", "ipk", "apk"]
 
 [tool.packman.package.files]
-"src/packman" = "/usr/share/packman"
+"src/packman" = "/usr/share/packman/packman"
 
 [[tool.packman.package.wrapper]]
 name = "packman"

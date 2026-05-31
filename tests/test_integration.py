@@ -3,8 +3,15 @@
 from pathlib import Path
 import tarfile
 import io
+import zlib
 from unittest.mock import patch
-from packman.builder import DebPackager, IpkPackager, PeriodicTask
+from packman.builder import (
+    DebPackager,
+    IpkPackager,
+    ApkPackager,
+    PeriodicTask,
+    to_apk_version,
+)
 from packman.cli import main
 
 
@@ -177,13 +184,116 @@ def test_packman_self_build(tmp_path):
     assert "usr/bin/packman" in data_content
     assert b"python3 -m packman.cli" in data_content["usr/bin/packman"]
 
-    # Check for some source files
-    assert "usr/share/packman/__init__.py" in data_content
-    assert "usr/share/packman/cli.py" in data_content
-    assert "usr/share/packman/builder.py" in data_content
+    # Check for some source files (packman/packman/ so PYTHONPATH=/usr/share/packman works)
+    assert "usr/share/packman/packman/__init__.py" in data_content
+    assert "usr/share/packman/packman/cli.py" in data_content
+    assert "usr/share/packman/packman/builder.py" in data_content
 
     # Check sizes for a few files
     assert (
-        data_content["usr/share/packman/cli.py"]
+        data_content["usr/share/packman/packman/cli.py"]
         == Path("src/packman/cli.py").read_bytes()
     )
+
+
+def test_apk_packager_build(tmp_path):
+    # pylint: disable=too-many-locals
+    """Test building an APK package and verify its contents."""
+
+    metadata = {
+        "Package": "test-pkg",
+        "Version": "1.0.0",
+        "Architecture": "all",
+        "Maintainer": "Test <test@example.com>",
+        "Description": "Test description",
+        "_timestamp": 1234567890,
+    }
+    payload = {
+        "data_files": {"usr/bin/test-cmd": b"echo hello"},
+        "periodic_tasks": [PeriodicTask("task1", "cmd1", "deterministic-daily")],
+    }
+
+    pkg_path, _ = ApkPackager(metadata, payload).build(output_dir=tmp_path, builder="python")
+    assert Path(pkg_path).exists()
+
+    with open(pkg_path, "rb") as f:
+        apk_data = f.read()
+
+    # APK consists of control.tar.gz concatenated with data.tar.gz
+    # Decompress control.tar.gz
+    d1 = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    control_tar = d1.decompress(apk_data)
+    unused = d1.unused_data
+
+    # Decompress data.tar.gz
+    d2 = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    data_tar = d2.decompress(unused)
+
+    # Read control files from control_tar
+    with tarfile.open(fileobj=io.BytesIO(control_tar), mode="r") as tar:
+        control_files = {}
+        for member in tar.getmembers():
+            if member.isfile():
+                control_files[member.name] = tar.extractfile(member).read()
+
+    assert ".PKGINFO" in control_files
+    assert b"pkgname = test-pkg" in control_files[".PKGINFO"]
+    assert b"pkgver = 1.0.0" in control_files[".PKGINFO"]
+    assert b"pkgdesc = Test description" in control_files[".PKGINFO"]
+    assert b"packager = Test <test@example.com>" in control_files[".PKGINFO"]
+    assert b"size = " in control_files[".PKGINFO"]
+
+    assert ".post-install" in control_files
+    assert b"cmd1" in control_files[".post-install"]
+    assert b"/etc/crontabs/root" in control_files[".post-install"]
+
+    # Read data files from data_tar
+    with tarfile.open(fileobj=io.BytesIO(data_tar), mode="r") as tar:
+        data_files = {}
+        for member in tar.getmembers():
+            if member.isfile():
+                data_files[member.name] = tar.extractfile(member).read()
+
+    assert "usr/bin/test-cmd" in data_files
+    assert data_files["usr/bin/test-cmd"] == b"echo hello"
+
+
+def test_apk_sysupgrade(tmp_path):
+    """Test APK sysupgrade persistence features."""
+
+    metadata = {"Package": "persist-pkg", "Version": "1.0.0", "_timestamp": 1234567890}
+    payload = {
+        "conffiles": ["/etc/config/persist-pkg"],
+        "sysupgrade": ["/etc/custom-file"],
+    }
+
+    pkg_path, _ = ApkPackager(metadata, payload).build(output_dir=tmp_path, builder="python")
+    apk_data = Path(pkg_path).read_bytes()
+
+    d1 = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    _ = d1.decompress(apk_data)
+    unused = d1.unused_data
+
+    d2 = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    data_tar = d2.decompress(unused)
+
+    with tarfile.open(fileobj=io.BytesIO(data_tar), mode="r") as tar:
+        data_content = {
+            m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()
+        }
+
+    uci_script = data_content["etc/uci-defaults/99-packman-persist-pkg"].decode()
+    assert "/etc/config/persist-pkg" in uci_script
+    assert "/etc/custom-file" in uci_script
+    assert "grep -qF" in uci_script
+    assert ">> /etc/sysupgrade.conf" in uci_script
+
+
+def test_to_apk_version():
+    """Test converting standard version strings to valid APK versions."""
+    assert to_apk_version("1.0.0") == "1.0.0"
+    assert to_apk_version("1.0.0+20260530.215831") == "1.0.0-r20260530215831"
+    assert to_apk_version("1.0.0-1") == "1.0.0-r1"
+    assert to_apk_version("1.0.0-r3") == "1.0.0-r3"
+    assert to_apk_version("1.0.0-rc1") == "1.0.0_rc1"
+    assert to_apk_version("1.0.0-rc1-2") == "1.0.0_rc1-r2"
