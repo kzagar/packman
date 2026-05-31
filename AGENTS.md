@@ -14,6 +14,13 @@ Key requirements for a successful commit:
 
 Refer to [README.md](README.md) for the exact commands and environment setup.
 
+## APK Build Notes
+
+- `--apk-builder apk-tools` (default) auto-downloads `apk.static` from apk-tools releases to `~/.local/share/packman/apk.static` on first use. Use `--apk-tools-version TAG` to pin a version.
+- APK packages are always built as `noarch` arch. The filename convention is `name_version_noarch.apk`.
+- APK v3 clients request packages as `name-version.apk` (dash-separated, no arch suffix); `repo-indexer` creates the necessary symlinks when indexing.
+- Test APK packages on router: `scp -P 2222 pkg_noarch.apk root@192.0.2.1:/www/repo/apk/noarch/` then `repo-indexer /www/repo/apk/noarch` then `apk add <name>`.
+
 ## APT Repository Configuration (Ubuntu/Debian)
 
 Packages built with packman are hosted at `https://repo.example.com/repo/apt` (aliased as `repo.example.com`).
