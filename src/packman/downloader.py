@@ -1,6 +1,9 @@
 """GitHub/GitLab releases binary downloader for packman."""
 
+# pylint: disable=raise-missing-from,subprocess-run-check,too-many-locals
+
 import io
+
 import json
 import re
 import subprocess
@@ -18,45 +21,45 @@ _CACHE_DIR = Path.home() / ".local/share/packman/downloads"
 # Vendor-qualified variants (e.g. "aarch64_cortex-a53") are handled via
 # prefix matching in _resolve_arch, so only canonical base names are listed.
 _ARCH_MAP_GO = {
-    "x86_64":   "amd64",
-    "amd64":    "amd64",
-    "i386":     "386",
-    "i686":     "386",
-    "aarch64":  "arm64",
-    "arm64":    "arm64",
-    "armv7":    "arm",
-    "armv7l":   "arm",
-    "arm":      "arm",
-    "mips":     "mips",
-    "mipsel":   "mipsle",
-    "mips64":   "mips64",
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "i386": "386",
+    "i686": "386",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "armv7": "arm",
+    "armv7l": "arm",
+    "arm": "arm",
+    "mips": "mips",
+    "mipsel": "mipsle",
+    "mips64": "mips64",
     "mips64el": "mips64le",
-    "riscv64":  "riscv64",
-    "s390x":    "s390x",
-    "ppc64":    "ppc64",
-    "ppc64le":  "ppc64le",
+    "riscv64": "riscv64",
+    "s390x": "s390x",
+    "ppc64": "ppc64",
+    "ppc64le": "ppc64le",
 }
 
 # Maps to Linux/Alpine-style arch names (used e.g. by GitLab apk-tools releases).
 # Set arch_style = "linux" in github_release to use this map.
 _ARCH_MAP_LINUX = {
-    "x86_64":   "x86_64",
-    "amd64":    "x86_64",
-    "i386":     "x86",
-    "i686":     "x86",
-    "aarch64":  "aarch64",
-    "arm64":    "aarch64",
-    "armv7":    "armv7",
-    "armv7l":   "armv7",
-    "arm":      "armhf",
-    "mips":     "mips",
-    "mipsel":   "mipsel",
-    "mips64":   "mips64",
+    "x86_64": "x86_64",
+    "amd64": "x86_64",
+    "i386": "x86",
+    "i686": "x86",
+    "aarch64": "aarch64",
+    "arm64": "aarch64",
+    "armv7": "armv7",
+    "armv7l": "armv7",
+    "arm": "armhf",
+    "mips": "mips",
+    "mipsel": "mipsel",
+    "mips64": "mips64",
     "mips64el": "mips64el",
-    "riscv64":  "riscv64",
-    "s390x":    "s390x",
-    "ppc64":    "ppc64",
-    "ppc64le":  "ppc64le",
+    "riscv64": "riscv64",
+    "s390x": "s390x",
+    "ppc64": "ppc64",
+    "ppc64le": "ppc64le",
 }
 
 
@@ -76,9 +79,7 @@ def _resolve_arch(pkg_arch, release_cfg):
     if not pkg_arch or pkg_arch in ("all", "noarch"):
         return None
     arch_map = (
-        _ARCH_MAP_LINUX
-        if release_cfg.get("arch_style") == "linux"
-        else _ARCH_MAP_GO
+        _ARCH_MAP_LINUX if release_cfg.get("arch_style") == "linux" else _ARCH_MAP_GO
     )
     if pkg_arch in arch_map:
         return arch_map[pkg_arch]
@@ -92,6 +93,7 @@ def _resolve_arch(pkg_arch, release_cfg):
 # ---------------------------------------------------------------------------
 # URL / release info helpers
 # ---------------------------------------------------------------------------
+
 
 def _parse_releases_url(url):
     """Parse a releases page URL and return (platform, host, namespace, project).
@@ -150,8 +152,7 @@ def _normalize_gitlab_release(info):
     return {
         "tag_name": info["tag_name"],
         "assets": [
-            {"name": lnk["name"], "browser_download_url": lnk["url"]}
-            for lnk in links
+            {"name": lnk["name"], "browser_download_url": lnk["url"]} for lnk in links
         ],
     }
 
@@ -161,7 +162,11 @@ def _fetch_github_release(owner, repo, version):
     base = f"https://api.github.com/repos/{owner}/{repo}/releases"
     if version == "latest":
         return _normalize_github_release(_http_get(f"{base}/latest", gh))
-    for tag in ([version, f"v{version}"] if not version.startswith("v") else [version, version[1:]]):
+    for tag in (
+        [version, f"v{version}"]
+        if not version.startswith("v")
+        else [version, version[1:]]
+    ):
         try:
             return _normalize_github_release(_http_get(f"{base}/tags/{tag}", gh))
         except urllib.error.HTTPError as exc:
@@ -183,7 +188,11 @@ def _fetch_gitlab_release(host, namespace, project, version):
             if not releases:
                 raise ValueError(f"No releases found for {namespace}/{project}")
             return _normalize_gitlab_release(releases[0])
-    for tag in ([version, f"v{version}"] if not version.startswith("v") else [version, version[1:]]):
+    for tag in (
+        [version, f"v{version}"]
+        if not version.startswith("v")
+        else [version, version[1:]]
+    ):
         try:
             return _normalize_gitlab_release(
                 _http_get(f"{base}/{urllib.parse.quote(tag, safe='')}")
@@ -204,10 +213,10 @@ def _fetch_release(platform, host, namespace, project, version):
 # Asset matching
 # ---------------------------------------------------------------------------
 
+
 def _expand_pattern(pattern, version_no_v, tag, arch):
     return (
-        pattern
-        .replace("{version}", version_no_v)
+        pattern.replace("{version}", version_no_v)
         .replace("{tag}", tag)
         .replace("{arch}", arch or "")
     )
@@ -269,6 +278,7 @@ def _find_cert_asset(assets, asset_name):
 # ---------------------------------------------------------------------------
 # Download & extraction
 # ---------------------------------------------------------------------------
+
 
 def _download(url):
     req = urllib.request.Request(url, headers={"User-Agent": "packman"})
@@ -337,6 +347,7 @@ def _extract_files_from_archive(data, file_requests):
 # Signature verification
 # ---------------------------------------------------------------------------
 
+
 def _verify_cosign(asset_data, sig_data, cert_data, owner, repo):
     """Verify a cosign (Sigstore keyless) signature.
 
@@ -352,10 +363,14 @@ def _verify_cosign(asset_data, sig_data, cert_data, owner, repo):
         try:
             result = subprocess.run(
                 [
-                    "cosign", "verify-blob",
-                    "--certificate", str(tmpdir / "asset.pem"),
-                    "--signature", str(tmpdir / "asset.sig"),
-                    "--certificate-github-workflow-repository", f"{owner}/{repo}",
+                    "cosign",
+                    "verify-blob",
+                    "--certificate",
+                    str(tmpdir / "asset.pem"),
+                    "--signature",
+                    str(tmpdir / "asset.sig"),
+                    "--certificate-github-workflow-repository",
+                    f"{owner}/{repo}",
                     "--certificate-oidc-issuer",
                     "https://token.actions.githubusercontent.com",
                     str(tmpdir / "asset"),
@@ -376,6 +391,7 @@ def _verify_cosign(asset_data, sig_data, cert_data, owner, repo):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
     """Download files from a GitHub or GitLab release entry.
@@ -411,10 +427,10 @@ def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
 
     asset = _match_asset(info["assets"], release_cfg["asset"], version_no_v, tag, arch)
     asset_name = asset["name"]
-    asset_url  = asset["browser_download_url"]
+    asset_url = asset["browser_download_url"]
 
     # Cosign signature pair (GitHub only — GitLab uses different signing)
-    sig_asset  = _find_asset_by_name(info["assets"], asset_name + ".sig")
+    sig_asset = _find_asset_by_name(info["assets"], asset_name + ".sig")
     cert_asset = _find_cert_asset(info["assets"], asset_name)
 
     cache_path = _CACHE_DIR / host / namespace / project / tag / asset_name
@@ -427,7 +443,7 @@ def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
 
         if sig_asset and cert_asset:
             print("    Downloading signature and certificate for verification...")
-            sig_data  = _download(sig_asset["browser_download_url"])
+            sig_data = _download(sig_asset["browser_download_url"])
             cert_data = _download(cert_asset["browser_download_url"])
             _verify_cosign(data, sig_data, cert_data, namespace, project)
 

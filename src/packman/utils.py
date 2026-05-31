@@ -22,8 +22,9 @@ def to_unix(content):
                 chunk = f.read(1024)
                 if b"\x00" in chunk:
                     return content
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             pass
+
         with open(content, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
     elif isinstance(content, str):
