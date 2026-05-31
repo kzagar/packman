@@ -2,5 +2,6 @@
 .coverage
 *.deb
 *.ipk
+*.apk
 .pytest_cache
 __pycache__/
