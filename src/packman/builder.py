@@ -4,6 +4,7 @@ import platform
 import sys
 import time
 import urllib.request
+import json
 from pathlib import Path
 import tarfile
 import io
@@ -68,9 +69,7 @@ def _find_apk_tool_apktools(apk_tools_version=None):
     return _auto_install_apk_tool(version_override=apk_tools_version)
 
 
-_APK_TOOLS_RELEASES_API = (
-    "https://gitlab.alpinelinux.org/api/v4/projects/5/releases"
-)
+_APK_TOOLS_RELEASES_API = "https://gitlab.alpinelinux.org/api/v4/projects/5/releases"
 _APK_TOOLS_FALLBACK_VERSION = "v3.0.6"
 _APK_TOOLS_DOWNLOAD_URL = (
     "https://gitlab.alpinelinux.org/api/v4/projects/5/packages/generic"
@@ -82,8 +81,7 @@ def _fetch_latest_apk_tools_version():
     """Query the GitLab releases API for the latest apk-tools stable tag."""
     try:
         with urllib.request.urlopen(_APK_TOOLS_RELEASES_API, timeout=10) as resp:
-            import json as _json
-            releases = _json.loads(resp.read())
+            releases = json.loads(resp.read())
         # Releases are returned newest-first; pick the first non-pre-release tag
         for rel in releases:
             tag = rel.get("tag_name", "")
@@ -94,6 +92,8 @@ def _fetch_latest_apk_tools_version():
     except Exception:  # pylint: disable=broad-except
         pass
     return None
+
+
 _APK_TOOLS_ARCH_MAP = {
     "x86_64": "x86_64",
     "amd64": "x86_64",
@@ -602,6 +602,7 @@ class ApkPackager(BasePackager):
             control_files[dot_name] = to_unix(script_content)
 
         return control_files
+
     def build(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         force=False,
@@ -628,7 +629,9 @@ class ApkPackager(BasePackager):
         elif apk_tool_path:
             p = Path(apk_tool_path)
             if not p.exists() or not os.access(p, os.X_OK):
-                raise RuntimeError(f"apk tool not found or not executable: {apk_tool_path}")
+                raise RuntimeError(
+                    f"apk tool not found or not executable: {apk_tool_path}"
+                )
             apk_tool = str(p)
         elif builder == "sdk":
             apk_tool = _find_apk_tool_sdk(sdk_path=sdk_path)
@@ -711,13 +714,18 @@ class ApkPackager(BasePackager):
                             f.write(to_unix(content).encode("utf-8"))
                         script_file.chmod(0o755)
                         for target_name in target_names:
-                            script_args.extend(["--script", f"{target_name}:{script_file}"])
+                            script_args.extend(
+                                ["--script", f"{target_name}:{script_file}"]
+                            )
 
                 # 3. Build info args
                 info_args = [
-                    "--info", f"name:{self.name}",
-                    "--info", f"version:{self.version}",
-                    "--info", f"arch:{arch}",
+                    "--info",
+                    f"name:{self.name}",
+                    "--info",
+                    f"version:{self.version}",
+                    "--info",
+                    f"arch:{arch}",
                 ]
                 if self.metadata.get("Description"):
                     desc = self.metadata["Description"]
@@ -738,11 +746,14 @@ class ApkPackager(BasePackager):
 
                 # 4. Invoke apk mkpkg
                 cmd = [
-                    apk_tool, "mkpkg",
+                    apk_tool,
+                    "mkpkg",
                     *info_args,
                     *script_args,
-                    "-F", str(files_root),
-                    "-o", str(output_path),
+                    "-F",
+                    str(files_root),
+                    "-o",
+                    str(output_path),
                 ]
                 try:
                     subprocess.check_call(cmd)

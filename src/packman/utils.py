@@ -17,6 +17,13 @@ import tomllib
 def to_unix(content):
     """Converts line endings to LF and returns as string (or bytes)."""
     if isinstance(content, Path):
+        try:
+            with open(content, "rb") as f:
+                chunk = f.read(1024)
+                if b"\x00" in chunk:
+                    return content
+        except Exception:
+            pass
         with open(content, "r", encoding="utf-8", errors="replace") as f:
             text = f.read()
     elif isinstance(content, str):

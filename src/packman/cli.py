@@ -10,6 +10,7 @@ import tomllib
 from . import __version__ as packman_version
 from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
+from .downloader import fetch_github_binary
 from .utils import get_project_version, to_unix
 
 
@@ -131,6 +132,29 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type, version=None):
     return data_files, scripts, conffiles, sysupgrade
 
 
+def _resolve_github_releases(pkg_cfg, pkg_arch=None, force=False):
+    """Downloads binaries from github_release entries.
+
+    Returns (extra_data_files, resolved_version) where resolved_version is the
+    release tag (v-stripped) of the first entry, or None if no entries.
+    """
+    release_cfgs = pkg_cfg.get("github_release")
+    if not release_cfgs:
+        return {}, None
+    if isinstance(release_cfgs, dict):
+        release_cfgs = [release_cfgs]
+
+    extra_files = {}
+    resolved_version = None
+    for cfg in release_cfgs:
+        files_dict, tag = fetch_github_binary(cfg, pkg_arch=pkg_arch, force=force)
+        extra_files.update(files_dict)
+        if resolved_version is None:
+            resolved_version = tag.lstrip("v")
+
+    return extra_files, resolved_version
+
+
 def _build_pkg(pkg_cfg, base_dir, context):
     """Builds a single package (DEB and/or IPK)."""
     # pylint: disable=too-many-locals
@@ -149,6 +173,13 @@ def _build_pkg(pkg_cfg, base_dir, context):
     args = context["args"]
     globals_cfg = context["globals_cfg"]
 
+    pkg_arch = pkg_cfg.get("architecture", "all")
+    github_files, github_version = _resolve_github_releases(
+        pkg_cfg, pkg_arch=pkg_arch, force=args.force
+    )
+    if github_version:
+        version = github_version
+
     periodic_tasks = [
         PeriodicTask(
             name=t.get("name"), command=t.get("command"), schedule=t.get("schedule")
@@ -160,7 +191,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
         "Package": name,
         "Version": version,
         "Section": pkg_cfg.get("section", globals_cfg["section"]),
-        "Architecture": "all",
+        "Architecture": pkg_cfg.get("architecture", "all"),
         "Maintainer": pkg_cfg.get("maintainer", globals_cfg["maintainer"]),
         "_timestamp": timestamp,
         "Description": pkg_cfg.get("description", ""),
@@ -168,6 +199,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
 
     if "deb" in types:
         data_files, scripts, conffiles, _ = _prepare_payload(base_dir, pkg_cfg, "deb")
+        data_files.update(github_files)
         payload = {
             "data_files": data_files,
             "conffiles": conffiles,
@@ -194,6 +226,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
             conffiles,
             sysupgrade,
         ) = _prepare_payload(base_dir, pkg_cfg, p_type)
+        data_files.update(github_files)
         payload = {
             "data_files": data_files,
             "conffiles": conffiles,
@@ -219,6 +252,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
             conffiles,
             sysupgrade,
         ) = _prepare_payload(base_dir, pkg_cfg, "apk", version=version)
+        data_files.update(github_files)
         payload = {
             "data_files": data_files,
             "conffiles": conffiles,

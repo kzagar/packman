@@ -213,7 +213,9 @@ def test_apk_packager_build(tmp_path):
         "periodic_tasks": [PeriodicTask("task1", "cmd1", "deterministic-daily")],
     }
 
-    pkg_path, _ = ApkPackager(metadata, payload).build(output_dir=tmp_path, builder="python")
+    pkg_path, _ = ApkPackager(metadata, payload).build(
+        output_dir=tmp_path, builder="python"
+    )
     assert Path(pkg_path).exists()
 
     with open(pkg_path, "rb") as f:
@@ -267,7 +269,9 @@ def test_apk_sysupgrade(tmp_path):
         "sysupgrade": ["/etc/custom-file"],
     }
 
-    pkg_path, _ = ApkPackager(metadata, payload).build(output_dir=tmp_path, builder="python")
+    pkg_path, _ = ApkPackager(metadata, payload).build(
+        output_dir=tmp_path, builder="python"
+    )
     apk_data = Path(pkg_path).read_bytes()
 
     d1 = zlib.decompressobj(16 + zlib.MAX_WBITS)

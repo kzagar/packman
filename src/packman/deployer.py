@@ -55,7 +55,7 @@ class Deployer:
 
         # pylint: disable=subprocess-run-check
         result = subprocess.run(
-            full_cmd, capture_output=True, text=True, check=False, shell=True
+            full_cmd, capture_output=True, text=True, check=False, shell=False
         )
         return result.returncode, result.stdout, result.stderr
 
@@ -87,13 +87,15 @@ class Deployer:
             full_cmd = base_cmd + [str(local_path), target]
         else:
             base_cmd = ["scp", "-o", "BatchMode=yes"]
+            if host_type in ["ipk", "opk", "apk"]:
+                base_cmd.append("-O")
             if port:
                 base_cmd.extend(["-P", str(port)])
             target = f"{user}@{addr}:{remote_path}" if user else f"{addr}:{remote_path}"
             full_cmd = base_cmd + [str(local_path), target]
 
         result = subprocess.run(
-            full_cmd, capture_output=True, text=True, check=False, shell=True
+            full_cmd, capture_output=True, text=True, check=False, shell=False
         )
         return result.returncode, result.stdout, result.stderr
 
