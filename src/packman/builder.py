@@ -378,7 +378,8 @@ class DebPackager(BasePackager):
 
     def build(self, force=False, output_dir=None):
         """Builds the Debian package."""
-        basename = f"{self.name}_{self.version}_all.deb"
+        arch = self.metadata.get("Architecture", "all")
+        basename = f"{self.name}_{self.version}_{arch}.deb"
         output_path = Path(output_dir) / basename if output_dir else Path(basename)
 
         if not force and not self._is_rebuild_needed(output_path):
@@ -467,7 +468,8 @@ class IpkPackager(BasePackager):
 
     def build(self, force=False, output_dir=None):
         """Builds the OpenWrt package."""
-        basename = f"{self.name}_{self.version}_all.ipk"
+        arch = self.metadata.get("Architecture", "all")
+        basename = f"{self.name}_{self.version}_{arch}.ipk"
         output_path = Path(output_dir) / basename if output_dir else Path(basename)
 
         if not force and not self._is_rebuild_needed(output_path):

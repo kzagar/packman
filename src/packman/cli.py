@@ -3,6 +3,9 @@
 import argparse
 import os
 import sys
+import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 
 import tomllib
@@ -12,6 +15,7 @@ from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
 from .downloader import fetch_github_binary
 from .utils import get_project_version, to_unix
+
 
 
 def find_pyproject():
@@ -159,11 +163,227 @@ def _resolve_github_releases(pkg_cfg, pkg_arch=None, force=False):
     return extra_files, resolved_version
 
 
-def _build_pkg(pkg_cfg, base_dir, context):
-    """Builds a single package (DEB and/or IPK)."""
+def _get_pip_platform(target_arch, packager_type):
+    """Maps target architecture and packager type to a pip platform tag."""
+    norm_arch = target_arch.lower()
+    if norm_arch in ["amd64", "x86_64"]:
+        pip_arch = "x86_64"
+    elif norm_arch in ["arm64", "aarch64"]:
+        pip_arch = "aarch64"
+    else:
+        return None
+
+    if packager_type in ["apk", "ipk", "opk"]:
+        return f"musllinux_1_2_{pip_arch}"
+    return f"manylinux_2_17_{pip_arch}"
+
+
+def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context):
     # pylint: disable=too-many-locals
+    """Downloads pip dependencies for target_arch/packager_type and returns extra data_files."""
+    pip_install = pkg_cfg.get("pip_install")
+    if pip_install is None:
+        # Fall back to project-level dependencies
+        pyproject_data = context.get("pyproject_data", {})
+        pip_install = pyproject_data.get("project", {}).get("dependencies", [])
+
+    if not pip_install:
+        return {}
+
+    if isinstance(pip_install, str):
+        pip_install = [pip_install]
+
+    platform = _get_pip_platform(target_arch, packager_type)
+    globals_cfg = context["globals_cfg"]
+    python_version = pkg_cfg.get("python_version") or globals_cfg.get("python_version", "3.13")
+
+    extra_files = {}
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        wheels_dir = tmp_path / "wheels"
+        wheels_dir.mkdir()
+        extract_dir = tmp_path / "extract"
+        extract_dir.mkdir()
+
+        # Build pip download command
+        cmd = [
+            "pip",
+            "download",
+            "--dest",
+            str(wheels_dir),
+            "--python-version",
+            python_version,
+            "--implementation",
+            "cp",
+            "--only-binary=:all:",
+        ]
+        if platform:
+            cmd.extend(["--platform", platform])
+
+        cmd.extend(pip_install)
+
+        plat_str = platform or "any"
+        print(
+            f"  [pip] Downloading dependencies for {target_arch} ({plat_str})...",
+            flush=True,
+        )
+        try:
+            subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as e:
+            if platform:
+                print(
+                    "  [pip] Retrying generic platform download...",
+                    flush=True,
+                )
+                cmd_retry = [
+                    "pip",
+                    "download",
+                    "--dest",
+                    str(wheels_dir),
+                    "--python-version",
+                    python_version,
+                    "--implementation",
+                    "cp",
+                    "--only-binary=:all:",
+                    *pip_install,
+                ]
+                try:
+                    subprocess.check_call(
+                        cmd_retry, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
+                except subprocess.CalledProcessError as exc:
+                    raise RuntimeError(f"pip download failed: {e}") from exc
+            else:
+                raise RuntimeError(f"pip download failed: {e}") from e
+
+        # Extract wheels
+        for whl in wheels_dir.glob("*.whl"):
+            with zipfile.ZipFile(whl) as zf:
+                zf.extractall(extract_dir)
+
+        # Collect files to pack into the package
+        pkg_name = pkg_cfg.get("name")
+        dst_prefix = f"usr/share/{pkg_name}"
+
+        # Walk extract_dir and populate extra_files
+        for p in extract_dir.rglob("*"):
+            if p.is_file():
+                rel = p.relative_to(extract_dir)
+                full_dst = (Path(dst_prefix) / rel).as_posix()
+                extra_files[full_dst] = to_unix(p)
+
+    return extra_files
+
+
+
+def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    pkg_cfg,
+    p_type,
+    target_arch,
+    arch_version,
+    common_metadata,
+    base_dir,
+    context,
+):
+    """Builds a single package type for a specific architecture."""
+    args = context["args"]
+    globals_cfg = context["globals_cfg"]
     name = pkg_cfg.get("name")
 
+    # 1. Map target architecture to packaging architecture
+    norm_arch = target_arch.lower()
+    if norm_arch in ["amd64", "x86_64"]:
+        pkg_arch = "amd64" if p_type == "deb" else "x86_64"
+    elif norm_arch in ["arm64", "aarch64"]:
+        pkg_arch = "arm64" if p_type == "deb" else "aarch64"
+    else:
+        pkg_arch = "noarch" if p_type == "apk" else "all"
+
+    # 2. Download and extract pip dependencies
+    pip_files = _download_and_extract_pip_deps(
+        pkg_cfg, p_type, target_arch, context
+    )
+
+    # 3. Resolve github release files
+    github_files, _ = _resolve_github_releases(
+        pkg_cfg, pkg_arch=target_arch, force=args.force
+    )
+
+    # 4. Prepare payload
+    data_files, scripts, conffiles, sysupgrade = _prepare_payload(
+        base_dir, pkg_cfg, p_type, version=arch_version
+    )
+    data_files.update(github_files)
+    data_files.update(pip_files)
+
+    periodic_tasks = [
+        PeriodicTask(
+            name=t.get("name"),
+            command=t.get("command"),
+            schedule=t.get("schedule"),
+        )
+        for t in pkg_cfg.get("periodic_task", [])
+    ]
+
+    payload = {
+        "data_files": data_files,
+        "conffiles": conffiles,
+        "scripts": scripts,
+        "periodic_tasks": periodic_tasks,
+        "executables": pkg_cfg.get("executables", []),
+        "pyproject_path": context["pyproject_path"],
+    }
+    if p_type in ["ipk", "opk", "apk"]:
+        payload["sysupgrade"] = sysupgrade
+
+    metadata = common_metadata.copy()
+    metadata["Architecture"] = pkg_arch
+
+    # Priority for deb
+    if p_type == "deb":
+        metadata["Priority"] = pkg_cfg.get("priority", globals_cfg["priority"])
+
+    # Depends
+    if "depends" in pkg_cfg:
+        deps = pkg_cfg["depends"]
+        metadata["Depends"] = (
+            deps.get(p_type) if isinstance(deps, dict) else deps
+        )
+
+    # 5. Build package
+    if p_type == "deb":
+        path, _ = DebPackager(metadata=metadata, payload=payload).build(
+            force=args.force, output_dir=args.output_dir
+        )
+    elif p_type in ["ipk", "opk"]:
+        path, _ = IpkPackager(metadata=metadata, payload=payload).build(
+            force=args.force, output_dir=args.output_dir
+        )
+    elif p_type == "apk":
+        apk_builder = getattr(args, "apk_builder", "apk-tools")
+        path, _ = ApkPackager(metadata=metadata, payload=payload).build(
+            force=args.force,
+            output_dir=args.output_dir,
+            builder=apk_builder,
+            sdk_path=getattr(args, "openwrt_sdk", None),
+            apk_tool_path=getattr(args, "apk_tool", None),
+            apk_tools_version=getattr(args, "apk_tools_version", None),
+        )
+    else:
+        raise ValueError(f"Unknown package type: {p_type}")
+
+    # Store built package
+    architectures = pkg_cfg.get("architectures", [pkg_cfg.get("architecture", "all")])
+    if not isinstance(architectures, list):
+        architectures = [architectures]
+
+    key = f"{name}_{pkg_arch}" if len(architectures) > 1 else name
+    context["built_packages"][key] = (path, p_type)
+
+
+def _build_pkg(pkg_cfg, base_dir, context):
+    # pylint: disable=too-many-locals
+    """Builds a single package (DEB and/or IPK/APK)."""
     # Types must be explicitly listed (mandatory in pkg or global)
     types = pkg_cfg.get("types", context["globals_cfg"].get("types"))
     if not types:
@@ -177,113 +397,44 @@ def _build_pkg(pkg_cfg, base_dir, context):
     args = context["args"]
     globals_cfg = context["globals_cfg"]
 
-    pkg_arch = pkg_cfg.get("architecture", "all")
-    github_files, github_version = _resolve_github_releases(
-        pkg_cfg, pkg_arch=pkg_arch, force=args.force
+    architectures = pkg_cfg.get(
+        "architectures", [pkg_cfg.get("architecture", "all")]
     )
-    if github_version:
-        version = github_version
+    if not isinstance(architectures, list):
+        architectures = [architectures]
 
-    periodic_tasks = [
-        PeriodicTask(
-            name=t.get("name"), command=t.get("command"), schedule=t.get("schedule")
+    for target_arch in architectures:
+        # Resolve github release version/files for this architecture
+        _, github_version = _resolve_github_releases(
+            pkg_cfg, pkg_arch=target_arch, force=args.force
         )
-        for t in pkg_cfg.get("periodic_task", [])
-    ]
+        arch_version = github_version if github_version else version
 
-    common_metadata = {
-        "Package": name,
-        "Version": version,
-        "Section": pkg_cfg.get("section", globals_cfg["section"]),
-        "Architecture": pkg_cfg.get("architecture", "all"),
-        "Maintainer": pkg_cfg.get("maintainer", globals_cfg["maintainer"]),
-        "_timestamp": timestamp,
-        "Description": pkg_cfg.get("description", ""),
-    }
-
-    if "deb" in types:
-        data_files, scripts, conffiles, _ = _prepare_payload(base_dir, pkg_cfg, "deb")
-        data_files.update(github_files)
-        payload = {
-            "data_files": data_files,
-            "conffiles": conffiles,
-            "scripts": scripts,
-            "periodic_tasks": periodic_tasks,
-            "executables": pkg_cfg.get("executables", []),
-            "pyproject_path": context["pyproject_path"],
+        common_metadata = {
+            "Package": pkg_cfg.get("name"),
+            "Version": arch_version,
+            "Section": pkg_cfg.get("section", globals_cfg["section"]),
+            "Maintainer": pkg_cfg.get("maintainer", globals_cfg["maintainer"]),
+            "_timestamp": timestamp,
+            "Description": pkg_cfg.get("description", ""),
         }
-        metadata = common_metadata.copy()
-        metadata["Priority"] = pkg_cfg.get("priority", globals_cfg["priority"])
-        if "depends" in pkg_cfg:
-            deps = pkg_cfg["depends"]
-            metadata["Depends"] = deps.get("deb") if isinstance(deps, dict) else deps
 
-        path, _ = DebPackager(metadata=metadata, payload=payload).build(
-            force=args.force, output_dir=args.output_dir
-        )
-        context["built_packages"][name] = (path, "deb")
-    if "ipk" in types or "opk" in types:
-        p_type = "ipk" if "ipk" in types else "opk"
-        (
-            data_files,
-            scripts,
-            conffiles,
-            sysupgrade,
-        ) = _prepare_payload(base_dir, pkg_cfg, p_type)
-        data_files.update(github_files)
-        payload = {
-            "data_files": data_files,
-            "conffiles": conffiles,
-            "sysupgrade": sysupgrade,
-            "scripts": scripts,
-            "periodic_tasks": periodic_tasks,
-            "executables": pkg_cfg.get("executables", []),
-            "pyproject_path": context["pyproject_path"],
-        }
-        metadata = common_metadata.copy()
-        if "depends" in pkg_cfg:
-            deps = pkg_cfg["depends"]
-            metadata["Depends"] = deps.get(p_type) if isinstance(deps, dict) else deps
-
-        path, _ = IpkPackager(metadata=metadata, payload=payload).build(
-            force=args.force, output_dir=args.output_dir
-        )
-        context["built_packages"][name] = (path, p_type)
-    if "apk" in types:
-        (
-            data_files,
-            scripts,
-            conffiles,
-            sysupgrade,
-        ) = _prepare_payload(base_dir, pkg_cfg, "apk", version=version)
-        data_files.update(github_files)
-        payload = {
-            "data_files": data_files,
-            "conffiles": conffiles,
-            "sysupgrade": sysupgrade,
-            "scripts": scripts,
-            "periodic_tasks": periodic_tasks,
-            "executables": pkg_cfg.get("executables", []),
-            "pyproject_path": context["pyproject_path"],
-        }
-        metadata = common_metadata.copy()
-        if "depends" in pkg_cfg:
-            deps = pkg_cfg["depends"]
-            metadata["Depends"] = deps.get("apk") if isinstance(deps, dict) else deps
-
-        apk_builder = getattr(args, "apk_builder", "apk-tools")
-        path, _ = ApkPackager(metadata=metadata, payload=payload).build(
-            force=args.force,
-            output_dir=args.output_dir,
-            builder=apk_builder,
-            sdk_path=getattr(args, "openwrt_sdk", None),
-            apk_tool_path=getattr(args, "apk_tool", None),
-            apk_tools_version=getattr(args, "apk_tools_version", None),
-        )
-        context["built_packages"][name] = (path, "apk")
+        for p_type in types:
+            # Check for legacy aliases
+            actual_type = "ipk" if p_type == "opk" else p_type
+            _build_single_package_type(
+                pkg_cfg,
+                actual_type,
+                target_arch,
+                arch_version,
+                common_metadata,
+                base_dir,
+                context,
+            )
 
 
 def build_command(args):
+    # pylint: disable=too-many-locals
     """Processes the 'build' command."""
     pyproject_path = find_pyproject()
     if not pyproject_path:
@@ -291,7 +442,8 @@ def build_command(args):
         sys.exit(1)
 
     with open(pyproject_path, "rb") as f:
-        config = tomllib.load(f).get("tool", {}).get("packman", {})
+        pyproject_data = tomllib.load(f)
+    config = pyproject_data.get("tool", {}).get("packman", {})
 
     version, timestamp = get_project_version(pyproject_path)
     globals_cfg = {
@@ -308,6 +460,7 @@ def build_command(args):
         "globals_cfg": globals_cfg,
         "built_packages": {},
         "pyproject_path": pyproject_path,
+        "pyproject_data": pyproject_data,
     }
 
     packages = config.get("package", [])

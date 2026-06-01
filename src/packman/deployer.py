@@ -100,12 +100,22 @@ class Deployer:
         return result.returncode, result.stdout, result.stderr
 
     def deploy(self, built_packages, reinstall=False):
+        # pylint: disable=too-many-statements
         """Deploys built packages to configured hosts.
 
         built_packages: dict of {name: (path, type)}
         reinstall: if True, force reinstallation
         """
-        for pkg_name, (pkg_path, pkg_type) in built_packages.items():
+        for pkg_key, (pkg_path, pkg_type) in built_packages.items():
+            if pkg_key in self.packages_cfg:
+                pkg_name = pkg_key
+            else:
+                parts = pkg_key.rsplit("_", 1)
+                if len(parts) > 1 and parts[0] in self.packages_cfg:
+                    pkg_name = parts[0]
+                else:
+                    pkg_name = pkg_key
+
             pkg_cfg = self.packages_cfg.get(pkg_name)
             if not pkg_cfg:
                 continue
