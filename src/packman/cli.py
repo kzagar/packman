@@ -100,8 +100,12 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type, version=None):
     if packager_type in all_scripts:
         scripts_cfg = all_scripts[packager_type]
     else:
-        # Fallback to flat scripts if they don't look like deb/ipk sections
-        scripts_cfg = {k: v for k, v in all_scripts.items() if k not in ["deb", "ipk"]}
+        # Fallback to flat scripts if they don't look like platform-specific sections
+        scripts_cfg = {
+            k: v
+            for k, v in all_scripts.items()
+            if k not in ["deb", "ipk", "opk", "apk"]
+        }
 
     scripts = {
         name: (
