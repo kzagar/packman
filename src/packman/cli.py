@@ -17,7 +17,6 @@ from .downloader import fetch_github_binary
 from .utils import get_project_version, to_unix
 
 
-
 def find_pyproject():
     """Finds pyproject.toml in current or parent directories."""
     curr = Path.cwd()
@@ -195,7 +194,9 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
 
     platform = _get_pip_platform(target_arch, packager_type)
     globals_cfg = context["globals_cfg"]
-    python_version = pkg_cfg.get("python_version") or globals_cfg.get("python_version", "3.13")
+    python_version = pkg_cfg.get("python_version") or globals_cfg.get(
+        "python_version", "3.13"
+    )
 
     extra_files = {}
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -228,7 +229,9 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
             flush=True,
         )
         try:
-            subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.check_call(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
         except subprocess.CalledProcessError as e:
             if platform:
                 print(
@@ -275,7 +278,6 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
     return extra_files
 
 
-
 def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     pkg_cfg,
     p_type,
@@ -300,9 +302,7 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
         pkg_arch = "noarch" if p_type == "apk" else "all"
 
     # 2. Download and extract pip dependencies
-    pip_files = _download_and_extract_pip_deps(
-        pkg_cfg, p_type, target_arch, context
-    )
+    pip_files = _download_and_extract_pip_deps(pkg_cfg, p_type, target_arch, context)
 
     # 3. Resolve github release files
     github_files, _ = _resolve_github_releases(
@@ -346,9 +346,7 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     # Depends
     if "depends" in pkg_cfg:
         deps = pkg_cfg["depends"]
-        metadata["Depends"] = (
-            deps.get(p_type) if isinstance(deps, dict) else deps
-        )
+        metadata["Depends"] = deps.get(p_type) if isinstance(deps, dict) else deps
 
     # 5. Build package
     if p_type == "deb":
@@ -397,9 +395,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
     args = context["args"]
     globals_cfg = context["globals_cfg"]
 
-    architectures = pkg_cfg.get(
-        "architectures", [pkg_cfg.get("architecture", "all")]
-    )
+    architectures = pkg_cfg.get("architectures", [pkg_cfg.get("architecture", "all")])
     if not isinstance(architectures, list):
         architectures = [architectures]
 

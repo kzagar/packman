@@ -307,13 +307,13 @@ def get_deterministic_schedule(name, sched_type="hourly"):
         return {"min": str(sched_min)}
 
     # Hour selection with 80% night preference (23, 0, 1, 2, 3, 4)
+    night_hours = [23] + list(range(5))
     h_seed = get_hash("hour") % 100
     if h_seed < 80:
-        hour = [23, 0, 1, 2, 3, 4][get_hash("night") % 6]
+        hour = night_hours[get_hash("night") % len(night_hours)]
     else:
-        hour = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22][
-            get_hash("day") % 18
-        ]
+        day_hours = [h for h in range(24) if h not in night_hours]
+        hour = day_hours[get_hash("day") % len(day_hours)]
 
     if sched_type == "daily":
         return {"min": str(sched_min), "hour": str(hour)}

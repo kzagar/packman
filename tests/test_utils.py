@@ -80,11 +80,18 @@ def test_deterministic_schedule_distribution():
     # 1. Check Minute Distribution (should be roughly uniform 0-59)
     # Expected count for each minute is 1000/60 ~ 16.6
     min_counts = Counter(minutes)
-    # Allowing some noise, but all minutes should probably be hit at least once for 1000 samples
-    # but statistical variance might leave some empty.
-    # More importantly, check that it's within 0-59
+    # With 1000 samples and 60 bins, the probability of missing any bin is extremely low (~2.7e-6)
     assert all(0 <= m < 60 for m in minutes)
-    assert len(min_counts) > 40  # Broad check for variety
+    assert (
+        len(min_counts) > 50
+    )  # Check for variety to avoid rare sampling gaps from random name generation
+
+    # Chi-squared goodness-of-fit test to check uniform distribution
+    expected = total / 60
+    chi_square = sum((min_counts[m] - expected) ** 2 / expected for m in range(60))
+    # For 59 degrees of freedom, the chi-square statistic for a uniform distribution
+    # is extremely likely to be between 20 and 110 (p > 0.0001).
+    assert 20 < chi_square < 110
 
     # 2. Check Hour Distribution (80% night preference)
     night_percentage = (night_count / total) * 100
