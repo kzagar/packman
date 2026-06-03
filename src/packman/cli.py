@@ -78,7 +78,7 @@ def _add_wrappers(data_files, pkg_cfg, version=None):
             f"#!/bin/sh\n"
             f"{version_line}"
             f"export PYTHONPATH=$PYTHONPATH:{w_path}\n"
-            f'python3 -m {w_module} "$@"\n'
+            f'exec python3 -m {w_module} "$@"\n'
         )
         data_files[w_dst] = content
 
