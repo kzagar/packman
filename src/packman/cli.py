@@ -199,81 +199,82 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
     )
 
     extra_files = {}
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        wheels_dir = tmp_path / "wheels"
-        wheels_dir.mkdir()
-        extract_dir = tmp_path / "extract"
-        extract_dir.mkdir()
+    tmp_dir_obj = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
+    context.setdefault("temp_dirs", []).append(tmp_dir_obj)
+    tmp_dir = tmp_dir_obj.name
 
-        # Build pip download command
-        cmd = [
-            "pip",
-            "download",
-            "--dest",
-            str(wheels_dir),
-            "--python-version",
-            python_version,
-            "--implementation",
-            "cp",
-            "--only-binary=:all:",
-        ]
+    tmp_path = Path(tmp_dir)
+    wheels_dir = tmp_path / "wheels"
+    wheels_dir.mkdir()
+    extract_dir = tmp_path / "extract"
+    extract_dir.mkdir()
+
+    # Build pip download command
+    cmd = [
+        "pip",
+        "download",
+        "--dest",
+        str(wheels_dir),
+        "--python-version",
+        python_version,
+        "--implementation",
+        "cp",
+        "--only-binary=:all:",
+    ]
+    if platform:
+        cmd.extend(["--platform", platform])
+
+    cmd.extend(pip_install)
+
+    plat_str = platform or "any"
+    print(
+        f"  [pip] Downloading dependencies for {target_arch} ({plat_str})...",
+        flush=True,
+    )
+    try:
+        subprocess.check_call(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as e:
         if platform:
-            cmd.extend(["--platform", platform])
-
-        cmd.extend(pip_install)
-
-        plat_str = platform or "any"
-        print(
-            f"  [pip] Downloading dependencies for {target_arch} ({plat_str})...",
-            flush=True,
-        )
-        try:
-            subprocess.check_call(
-                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            print(
+                "  [pip] Retrying generic platform download...",
+                flush=True,
             )
-        except subprocess.CalledProcessError as e:
-            if platform:
-                print(
-                    "  [pip] Retrying generic platform download...",
-                    flush=True,
+            cmd_retry = [
+                "pip",
+                "download",
+                "--dest",
+                str(wheels_dir),
+                "--python-version",
+                python_version,
+                "--implementation",
+                "cp",
+                "--only-binary=:all:",
+                *pip_install,
+            ]
+            try:
+                subprocess.check_call(
+                    cmd_retry, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
                 )
-                cmd_retry = [
-                    "pip",
-                    "download",
-                    "--dest",
-                    str(wheels_dir),
-                    "--python-version",
-                    python_version,
-                    "--implementation",
-                    "cp",
-                    "--only-binary=:all:",
-                    *pip_install,
-                ]
-                try:
-                    subprocess.check_call(
-                        cmd_retry, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-                    )
-                except subprocess.CalledProcessError as exc:
-                    raise RuntimeError(f"pip download failed: {e}") from exc
-            else:
-                raise RuntimeError(f"pip download failed: {e}") from e
+            except subprocess.CalledProcessError as exc:
+                raise RuntimeError(f"pip download failed: {e}") from exc
+        else:
+            raise RuntimeError(f"pip download failed: {e}") from e
 
-        # Extract wheels
-        for whl in wheels_dir.glob("*.whl"):
-            with zipfile.ZipFile(whl) as zf:
-                zf.extractall(extract_dir)
+    # Extract wheels
+    for whl in wheels_dir.glob("*.whl"):
+        with zipfile.ZipFile(whl) as zf:
+            zf.extractall(extract_dir)
 
-        # Collect files to pack into the package
-        pkg_name = pkg_cfg.get("name")
-        dst_prefix = f"usr/share/{pkg_name}"
+    # Collect files to pack into the package
+    pkg_name = pkg_cfg.get("name")
+    dst_prefix = f"usr/share/{pkg_name}"
 
-        # Walk extract_dir and populate extra_files
-        for p in extract_dir.rglob("*"):
-            if p.is_file():
-                rel = p.relative_to(extract_dir)
-                full_dst = (Path(dst_prefix) / rel).as_posix()
-                extra_files[full_dst] = to_unix(p)
+    # Walk extract_dir and populate extra_files
+    for p in extract_dir.rglob("*"):
+        if p.is_file():
+            rel = p.relative_to(extract_dir)
+            full_dst = (Path(dst_prefix) / rel).as_posix()
+            extra_files[full_dst] = to_unix(p)
 
     return extra_files
 
@@ -296,8 +297,12 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     norm_arch = target_arch.lower()
     if norm_arch in ["amd64", "x86_64"]:
         pkg_arch = "amd64" if p_type == "deb" else "x86_64"
-    elif norm_arch in ["arm64", "aarch64"]:
-        pkg_arch = "arm64" if p_type == "deb" else "aarch64"
+    elif (
+        norm_arch in ["arm64", "aarch64"]
+        or norm_arch.startswith("aarch64_")
+        or norm_arch.startswith("arm64_")
+    ):
+        pkg_arch = "arm64" if p_type == "deb" else "noarch"
     else:
         pkg_arch = "noarch" if p_type == "apk" else "all"
 

@@ -2,9 +2,10 @@
 
 # pylint: disable=raise-missing-from,subprocess-run-check,too-many-locals
 
+import bz2
 import io
-
 import json
+import os
 import re
 import subprocess
 import tarfile
@@ -132,6 +133,10 @@ def _http_get(api_url, headers=None):
     h = {"User-Agent": "packman"}
     if headers:
         h.update(headers)
+    if "api.github.com" in api_url:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:
+            h["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(api_url, headers=h)
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read())
@@ -449,6 +454,9 @@ def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
 
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_bytes(data)
+
+    if asset_name.endswith(".bz2"):
+        data = bz2.decompress(data)
 
     files_cfg = release_cfg.get("files")
     if files_cfg:

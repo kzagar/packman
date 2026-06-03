@@ -5,6 +5,8 @@ import tarfile
 import io
 import zlib
 from unittest.mock import patch
+import bz2
+from packman.downloader import fetch_github_binary
 from packman.builder import (
     DebPackager,
     IpkPackager,
@@ -301,3 +303,36 @@ def test_to_apk_version():
     assert to_apk_version("1.0.0-r3") == "1.0.0-r3"
     assert to_apk_version("1.0.0-rc1") == "1.0.0_rc1"
     assert to_apk_version("1.0.0-rc1-2") == "1.0.0_rc1-r2"
+
+
+def test_fetch_github_binary_bz2(tmp_path):
+    """Test fetch_github_binary with a bz2 asset."""
+
+    dummy_data = b"hello world"
+    dummy_bz2 = bz2.compress(dummy_data)
+
+    release_info = {
+        "tag_name": "v1.0.0",
+        "assets": [
+            {
+                "name": "restic_1.0.0_linux_amd64.bz2",
+                "browser_download_url": "https://example.com/restic.bz2",
+            }
+        ],
+    }
+
+    cfg = {
+        "url": "https://github.com/restic/restic",
+        "asset": "restic_{version}_linux_{arch}.bz2",
+        "install": "/usr/bin/restic",
+    }
+
+    with (
+        patch("packman.downloader._fetch_release", return_value=release_info),
+        patch("packman.downloader._download", return_value=dummy_bz2),
+        patch("packman.downloader._CACHE_DIR", tmp_path),
+    ):
+        files, tag = fetch_github_binary(cfg, pkg_arch="amd64", force=True)
+        assert tag == "v1.0.0"
+        assert "usr/bin/restic" in files
+        assert files["usr/bin/restic"] == dummy_data
