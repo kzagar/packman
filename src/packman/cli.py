@@ -57,6 +57,25 @@ def _parse_files(base_dir, files_cfg):
     return data_files
 
 
+def _payload_has_native_binary(data_files):
+    """Returns True if any payload file is a native ELF binary.
+
+    Used to pick the package architecture per OpenWrt convention: a package is
+    arch-specific only if it ships compiled binaries (an executable or shared
+    object); otherwise it is noarch regardless of the configured target arch.
+    Binary payload entries are stored as Path objects (see ``to_unix``).
+    """
+    for value in data_files.values():
+        if isinstance(value, Path):
+            try:
+                with open(value, "rb") as fh:
+                    if fh.read(4) == b"\x7fELF":
+                        return True
+            except OSError:
+                continue
+    return False
+
+
 def _add_wrappers(data_files, pkg_cfg, version=None):
     """Generates and adds wrapper scripts to data_files."""
     wrappers_cfg = pkg_cfg.get("wrapper", [])
@@ -293,7 +312,11 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     globals_cfg = context["globals_cfg"]
     name = pkg_cfg.get("name")
 
-    # 1. Map target architecture to packaging architecture
+    # 1. Map target architecture to packaging architecture.
+    #    NOTE: APK/IPK output here targets OpenWrt (which uses arch names like
+    #    "x86_64" and "aarch64_cortex-a53"), NOT general-purpose Alpine Linux.
+    #    The concrete arch is only kept for packages that ship native binaries;
+    #    arch-independent payloads are normalised to noarch further below.
     norm_arch = target_arch.lower()
     if norm_arch in ["amd64", "x86_64"]:
         pkg_arch = "amd64" if p_type == "deb" else "x86_64"
@@ -302,7 +325,15 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
         or norm_arch.startswith("aarch64_")
         or norm_arch.startswith("arm64_")
     ):
-        pkg_arch = "arm64" if p_type == "deb" else "noarch"
+        if p_type == "deb":
+            pkg_arch = "arm64"
+        elif norm_arch in ["arm64", "aarch64"]:
+            # Generic ARM64 with no concrete OpenWrt subtarget -> portable label.
+            pkg_arch = "noarch"
+        else:
+            # Concrete OpenWrt arch (e.g. aarch64_cortex-a53): keep it verbatim
+            # so packages carrying native binaries get the correct arch label.
+            pkg_arch = norm_arch
     else:
         pkg_arch = "noarch" if p_type == "apk" else "all"
 
@@ -320,6 +351,14 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     )
     data_files.update(github_files)
     data_files.update(pip_files)
+
+    # OpenWrt convention: an APK/IPK is arch-specific only if it actually ships
+    # compiled binaries. If the assembled payload is entirely arch-independent
+    # (scripts, Python, configs), keep it noarch even when a concrete target
+    # arch was configured -- "if everything is noarch, keep it as it is".
+    if p_type in ["apk", "ipk", "opk"] and pkg_arch != "noarch":
+        if not _payload_has_native_binary(data_files):
+            pkg_arch = "noarch"
 
     periodic_tasks = [
         PeriodicTask(
@@ -409,7 +448,14 @@ def _build_pkg(pkg_cfg, base_dir, context):
         _, github_version = _resolve_github_releases(
             pkg_cfg, pkg_arch=target_arch, force=args.force
         )
-        arch_version = github_version if github_version else version
+        # Per-package explicit version (e.g. the upstream app version) overrides
+        # the project version, but keeps the rolling build suffix (+TIMESTAMP) so
+        # each rebuild still yields a fresh package revision (-rTIMESTAMP in APK).
+        # Precedence: github release tag > explicit per-package version > project.
+        explicit_version = pkg_cfg.get("version")
+        if explicit_version and "+" in version:
+            explicit_version = f"{explicit_version}+{version.split('+', 1)[1]}"
+        arch_version = github_version or explicit_version or version
 
         common_metadata = {
             "Package": pkg_cfg.get("name"),

@@ -124,6 +124,26 @@ extract = "tool"
 install = "/usr/bin/tool"
 ```
 
+### APK package architecture (OpenWrt, not Alpine)
+
+Packman's APK output targets **OpenWrt**, which uses arch names such as
+`x86_64` and `aarch64_cortex-a53` — *not* general-purpose Alpine Linux. (IPK,
+the legacy OpenWrt format, is treated the same way.)
+
+The architecture written into the package follows the OpenWrt convention based
+on the package's **contents**, not just its configured `architecture`:
+
+- A package is labelled with its concrete arch (e.g. `aarch64_cortex-a53`)
+  **only if it actually ships a native ELF binary** (an executable or shared
+  object).
+- If the payload is entirely arch-independent (scripts, Python, configs), the
+  package is labelled `noarch` even when `architecture` is set — *if everything
+  is noarch, it stays noarch*.
+
+So set `architecture` to the OpenWrt target (e.g. `aarch64_cortex-a53`) for
+packages that bundle compiled binaries; arch-independent packages can omit it
+and will be published as `noarch`.
+
 ### Repacking multiple files from an archive
 
 Use a `files` dict to extract and place several files from a single archive:
