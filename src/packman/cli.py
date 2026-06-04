@@ -508,7 +508,9 @@ def main():
     base_parser.add_argument(
         "--deploy", action="store_true", help="Deploy packages after build"
     )
-    base_parser.add_argument("--output-dir", help="Output directory")
+    base_parser.add_argument(
+        "-o", "--output-dir", default="build", help="Output directory"
+    )
     base_parser.add_argument(
         "--apk-builder",
         choices=["apk-tools", "sdk", "python"],

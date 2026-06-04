@@ -1,7 +1,5 @@
 .venv
 .coverage
-*.deb
-*.ipk
-*.apk
+build/
 .pytest_cache
 __pycache__/

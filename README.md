@@ -69,6 +69,12 @@ Then run:
 packman
 ```
 
+By default, packages are built and saved in the `build/` subdirectory. This directory will be automatically created if it does not exist. You can customize the output folder using the `-o` or `--output-dir` flag:
+
+```bash
+packman -o custom-output-dir
+```
+
 ## Downloading Binaries from GitHub / GitLab Releases
 
 Packages can include binaries downloaded automatically from a GitHub or GitLab releases page. Add a `github_release` key to any `[[tool.packman.package]]` entry:

@@ -385,6 +385,9 @@ class DebPackager(BasePackager):
         if not force and not self._is_rebuild_needed(output_path):
             return str(output_path), False
 
+        if output_dir:
+            Path(output_dir).mkdir(parents=True, exist_ok=True)
+
         scripts = self.scripts.copy()
         data_files = self.data_files.copy()
         self._prepare_tasks(scripts, data_files)
@@ -474,6 +477,9 @@ class IpkPackager(BasePackager):
 
         if not force and not self._is_rebuild_needed(output_path):
             return str(output_path), False
+
+        if output_dir:
+            Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         scripts = self.scripts.copy()
         data_files = self.data_files.copy()
@@ -661,6 +667,9 @@ class ApkPackager(BasePackager):
 
         if not force and not self._is_rebuild_needed(output_path):
             return str(output_path), False
+
+        if output_dir:
+            Path(output_dir).mkdir(parents=True, exist_ok=True)
 
         scripts = self.scripts.copy()
         data_files = self.data_files.copy()

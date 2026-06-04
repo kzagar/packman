@@ -57,3 +57,70 @@ description = "Test"
     # Check if any .deb exists
     debs = list(tmp_path.glob("test-pkg_*.deb"))
     assert len(debs) == 1
+
+
+def test_cli_build_default_output_dir(tmp_path, monkeypatch):
+    """Test CLI build defaults to 'build' subfolder."""
+    monkeypatch.chdir(tmp_path)
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        """
+[tool.packman]
+maintainer = "Test <test@example.com>"
+types = ["deb"]
+
+[[tool.packman.package]]
+name = "test-pkg-default"
+description = "Test"
+
+[tool.packman.package.files]
+"hello.txt" = "/usr/bin/hello"
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "hello.txt").write_text("hello", encoding="utf-8")
+
+    with mock.patch("pathlib.Path.cwd", return_value=tmp_path):
+        with mock.patch("sys.argv", ["packman", "build"]):
+            with mock.patch("subprocess.check_output", side_effect=FileNotFoundError):
+                main()
+
+    # The package should be created in the "build" subfolder inside tmp_path
+    build_dir = tmp_path / "build"
+    assert build_dir.exists()
+    debs = list(build_dir.glob("test-pkg-default_*.deb"))
+    assert len(debs) == 1
+
+
+def test_cli_build_short_flag(tmp_path, monkeypatch):
+    """Test CLI build with short flag '-o'."""
+    monkeypatch.chdir(tmp_path)
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        """
+[tool.packman]
+maintainer = "Test <test@example.com>"
+types = ["deb"]
+
+[[tool.packman.package]]
+name = "test-pkg-short"
+description = "Test"
+
+[tool.packman.package.files]
+"hello.txt" = "/usr/bin/hello"
+""",
+        encoding="utf-8",
+    )
+
+    (tmp_path / "hello.txt").write_text("hello", encoding="utf-8")
+    custom_dir = tmp_path / "my-custom-output"
+
+    with mock.patch("pathlib.Path.cwd", return_value=tmp_path):
+        with mock.patch("sys.argv", ["packman", "build", "-o", str(custom_dir)]):
+            with mock.patch("subprocess.check_output", side_effect=FileNotFoundError):
+                main()
+
+    assert custom_dir.exists()
+    debs = list(custom_dir.glob("test-pkg-short_*.deb"))
+    assert len(debs) == 1
