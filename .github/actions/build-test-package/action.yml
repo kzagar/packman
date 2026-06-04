@@ -88,5 +88,6 @@ runs:
       with:
         name: ${{ inputs.package_artifact_name }}
         path: |
-          *.deb
-          *.ipk
+          build/*.deb
+          build/*.ipk
+          build/*.apk

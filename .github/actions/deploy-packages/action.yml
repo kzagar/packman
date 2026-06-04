@@ -43,9 +43,9 @@ runs:
 
         # Ensure shell globbing doesn't return the pattern if no files match
         shopt -s nullglob
-        IPKS=(*.ipk)
-        DEBS=(*.deb)
-        APKS=(*.apk)
+        IPKS=(build/*.ipk *.ipk)
+        DEBS=(build/*.deb *.deb)
+        APKS=(build/*.apk *.apk)
         shopt -u nullglob
 
         ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p $PREFIX/apt $PREFIX/opkg $PREFIX/apk/noarch"
@@ -60,7 +60,11 @@ runs:
 
         if [ ${#IPKS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${IPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/opkg/"
-          REMOTE_IPKS=$(printf " $PREFIX/opkg/%s" "${IPKS[@]}")
+          IPK_BASENAMES=()
+          for ipk in "${IPKS[@]}"; do
+            IPK_BASENAMES+=("$(basename "$ipk")")
+          done
+          REMOTE_IPKS=$(printf " $PREFIX/opkg/%s" "${IPK_BASENAMES[@]}")
           ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "opkg install --force-reinstall $REMOTE_IPKS && repo-indexer $PREFIX"
         else
           ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer $PREFIX"

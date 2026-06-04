@@ -1,0 +1,57 @@
+name: 'Release and Deploy Packages'
+description: 'Downloads package artifacts, creates a GitHub Release if tagged, and deploys packages to a remote server.'
+
+inputs:
+  package_artifact_name:
+    description: 'Name of the package artifact to download'
+    required: true
+  deploy_host:
+    description: 'Remote host to deploy to'
+    required: true
+  deploy_port:
+    description: 'Remote SSH port'
+    required: true
+    default: '22'
+  deploy_user:
+    description: 'Remote SSH user'
+    required: true
+  deploy_prefix:
+    description: 'Remote directory prefix'
+    required: false
+    default: '/www/repo'
+  ssh_private_key:
+    description: 'SSH private key for authentication'
+    required: true
+  create_release:
+    description: 'Whether to create a GitHub Release when triggered by a tag'
+    required: false
+    default: 'true'
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download artifacts
+      uses: actions/download-artifact@v7
+      with:
+        name: ${{ inputs.package_artifact_name }}
+
+    - name: Create GitHub Release
+      if: inputs.create_release == 'true' && startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v2
+      with:
+        files: |
+          build/*.deb
+          build/*.ipk
+          build/*.apk
+          *.deb
+          *.ipk
+          *.apk
+
+    - name: Deploy packages
+      uses: kzagar/packman/.github/actions/deploy-packages@main
+      with:
+        deploy_host: ${{ inputs.deploy_host }}
+        deploy_port: ${{ inputs.deploy_port }}
+        deploy_user: ${{ inputs.deploy_user }}
+        deploy_prefix: ${{ inputs.deploy_prefix }}
+        ssh_private_key: ${{ inputs.ssh_private_key }}
