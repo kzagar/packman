@@ -1,5 +1,9 @@
 """GitHub/GitLab releases binary downloader for packman."""
 
+# NOTE: For APK-package downloads (apk_source config key), see fetch_apk_package()
+# at the bottom of this module.  APKs are treated as tar.gz archives whose inner
+# data.tar.gz holds the installed file tree.
+
 # pylint: disable=raise-missing-from,subprocess-run-check,too-many-locals
 
 import bz2
@@ -394,6 +398,29 @@ def _verify_cosign(asset_data, sig_data, cert_data, owner, repo):
 
 
 # ---------------------------------------------------------------------------
+# Caching helper
+# ---------------------------------------------------------------------------
+
+
+def _download_cached(url, cache_path, force=False, label=None):
+    """Download *url* to *cache_path*, skipping the network if already cached.
+
+    label: human-readable name shown in progress messages (defaults to the
+           last component of the URL path).
+    Returns the raw bytes of the (possibly cached) download.
+    """
+    name = label or url.split("/")[-1] or url
+    if cache_path.exists() and not force:
+        print(f"    Using cached {name}")
+        return cache_path.read_bytes()
+    print(f"    Downloading {name}...")
+    data = _download(url)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_bytes(data)
+    return data
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -469,3 +496,64 @@ def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
 
     install = release_cfg["install"].lstrip("/")
     return {install: data}, tag
+
+
+def fetch_apk_package(apk_source_cfg, force=False):
+    """Download an APK file from an arbitrary URL, cache it, and extract files.
+
+    apk_source_cfg keys:
+      url     - Direct URL of the .apk file to download.
+
+      File selection (pick one):
+        files   - dict {archive_member: install_path} to extract multiple files.
+                  Keys are matched by exact path, basename, or suffix inside the
+                  APK's data.tar.gz layer (same rules as _extract_files_from_archive).
+        extract - Single archive member to extract (requires 'install' key).
+        install - Required when using 'extract'; destination path in the package.
+
+    APK packages are a concatenation of two gzip streams:
+      control.tar.gz  (metadata / scripts)
+      data.tar.gz     (installed file tree)
+    We skip the control stream and extract from the data stream only.
+
+    Downloads are cached at:
+      ~/.local/share/packman/downloads/apk-packages/<host>/<url-path>
+    Pass force=True (CLI --force) to bypass the cache.
+
+    Returns {stripped_install_path: bytes} ready to merge into data_files.
+    """
+    url = apk_source_cfg["url"]
+
+    parsed = urllib.parse.urlparse(url)
+    host = parsed.netloc or "_"
+    # Use the full URL path as the cache sub-path (drop the leading '/')
+    rel = parsed.path.lstrip("/")
+    cache_path = _CACHE_DIR / "apk-packages" / host / rel
+
+    data = _download_cached(url, cache_path, force=force)
+
+    # APKs are two concatenated gzip streams.  The first is control.tar.gz;
+    # Find the byte offset of the second gzip stream by locating the magic
+    # bytes after the first stream ends.  gzip.decompress stops at the first
+    # stream; we need the raw offset.
+    #
+    # Walk the raw bytes looking for the second \x1f\x8b magic.
+    offset = data.find(b"\x1f\x8b", 2)  # skip the first header
+    if offset == -1:
+        raise ValueError(f"APK at {url!r} has no second gzip stream (data.tar.gz)")
+    data_gz = data[offset:]
+
+    files_cfg = apk_source_cfg.get("files")
+    if files_cfg:
+        requests = {src: dst.lstrip("/") for src, dst in files_cfg.items()}
+        return _extract_files_from_archive(data_gz, requests)
+
+    if "extract" in apk_source_cfg:
+        install = apk_source_cfg["install"].lstrip("/")
+        return _extract_files_from_archive(
+            data_gz, {apk_source_cfg["extract"]: install}
+        )
+
+    raise ValueError(
+        "apk_source requires either 'files' dict or 'extract'+'install' keys"
+    )

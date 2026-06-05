@@ -13,7 +13,7 @@ import tomllib
 from . import __version__ as packman_version
 from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
-from .downloader import fetch_github_binary
+from .downloader import fetch_apk_package, fetch_github_binary
 from .utils import get_project_version, to_unix
 
 
@@ -181,6 +181,32 @@ def _resolve_github_releases(pkg_cfg, pkg_arch=None, force=False):
     return extra_files, resolved_version
 
 
+def _resolve_apk_sources(pkg_cfg, force=False):
+    """Downloads and extracts files from apk_source entries.
+
+    apk_source can be a single dict or a list of dicts.  Each entry must have
+    a 'url' key pointing directly to an .apk file, plus either a 'files' dict
+    or 'extract'/'install' keys selecting which files to pull from the package.
+
+    Downloads are cached under ~/.local/share/packman/downloads/apk-packages/.
+    Pass --force on the CLI to bypass the cache.
+
+    Returns a dict of extra data_files ready to merge into the payload.
+    """
+    source_cfgs = pkg_cfg.get("apk_source")
+    if not source_cfgs:
+        return {}
+    if isinstance(source_cfgs, dict):
+        source_cfgs = [source_cfgs]
+
+    extra_files = {}
+    for cfg in source_cfgs:
+        files_dict = fetch_apk_package(cfg, force=force)
+        extra_files.update(files_dict)
+
+    return extra_files
+
+
 def _get_pip_platform(target_arch, packager_type):
     """Maps target architecture and packager type to a pip platform tag."""
     norm_arch = target_arch.lower()
@@ -298,7 +324,7 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
     return extra_files
 
 
-def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-statements,too-many-branches
     pkg_cfg,
     p_type,
     target_arch,
@@ -345,11 +371,15 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
         pkg_cfg, pkg_arch=target_arch, force=args.force
     )
 
+    # 3b. Resolve apk_source files (cached APK package downloads)
+    apk_source_files = _resolve_apk_sources(pkg_cfg, force=args.force)
+
     # 4. Prepare payload
     data_files, scripts, conffiles, sysupgrade = _prepare_payload(
         base_dir, pkg_cfg, p_type, version=arch_version
     )
     data_files.update(github_files)
+    data_files.update(apk_source_files)
     data_files.update(pip_files)
 
     # OpenWrt convention: an APK/IPK is arch-specific only if it actually ships

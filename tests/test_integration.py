@@ -6,7 +6,7 @@ import io
 import zlib
 from unittest.mock import patch
 import bz2
-from packman.downloader import fetch_github_binary
+from packman.downloader import fetch_github_binary, fetch_apk_package
 from packman.builder import (
     DebPackager,
     IpkPackager,
@@ -336,3 +336,88 @@ def test_fetch_github_binary_bz2(tmp_path):
         assert tag == "v1.0.0"
         assert "usr/bin/restic" in files
         assert files["usr/bin/restic"] == dummy_data
+
+
+def _make_fake_apk(files_in_data):
+    """Build a minimal two-stream APK bytes object in memory.
+
+    files_in_data: {member_name: bytes}  content for the data.tar.gz layer.
+    The control stream is a valid but empty tar.gz.
+    """
+
+    def _make_tar_gz(members):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+            for name, data in members.items():
+                info = tarfile.TarInfo(name=name)
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    # control stream: minimal tar.gz with just .PKGINFO
+    control_gz = _make_tar_gz({".PKGINFO": b"pkgname = fake\npkgver = 1.0\n"})
+    # data stream: the actual file content
+    data_gz = _make_tar_gz(files_in_data)
+    return control_gz + data_gz
+
+
+def test_fetch_apk_package_files(tmp_path):
+    """fetch_apk_package with a 'files' dict extracts the right members."""
+    apk_bytes = _make_fake_apk(
+        {
+            "usr/bin/pdflatex": b"fake pdflatex binary",
+            "usr/share/texmf/tex.fmt": b"fake format",
+        }
+    )
+    cfg = {
+        "url": "https://example.com/repo/texlive-1.0.apk",
+        "files": {
+            "usr/bin/pdflatex": "/usr/bin/pdflatex",
+            "tex.fmt": "/usr/share/texmf/tex.fmt",
+        },
+    }
+    with (
+        patch("packman.downloader._download", return_value=apk_bytes),
+        patch("packman.downloader._CACHE_DIR", tmp_path),
+    ):
+        result = fetch_apk_package(cfg, force=True)
+
+    assert "usr/bin/pdflatex" in result
+    assert result["usr/bin/pdflatex"] == b"fake pdflatex binary"
+    assert "usr/share/texmf/tex.fmt" in result
+    assert result["usr/share/texmf/tex.fmt"] == b"fake format"
+
+
+def test_fetch_apk_package_extract(tmp_path):
+    """fetch_apk_package with 'extract'+'install' extracts a single file."""
+    apk_bytes = _make_fake_apk({"usr/bin/pdflatex": b"pdflatex!"})
+    cfg = {
+        "url": "https://example.com/repo/texlive-1.0.apk",
+        "extract": "pdflatex",
+        "install": "/usr/bin/pdflatex",
+    }
+    with (
+        patch("packman.downloader._download", return_value=apk_bytes),
+        patch("packman.downloader._CACHE_DIR", tmp_path),
+    ):
+        result = fetch_apk_package(cfg, force=True)
+
+    assert "usr/bin/pdflatex" in result
+    assert result["usr/bin/pdflatex"] == b"pdflatex!"
+
+
+def test_fetch_apk_package_cache(tmp_path):
+    """Second call reuses the cached file without hitting _download again."""
+    apk_bytes = _make_fake_apk({"usr/bin/pdflatex": b"cached!"})
+    cfg = {
+        "url": "https://example.com/repo/texlive-1.0.apk",
+        "extract": "pdflatex",
+        "install": "/usr/bin/pdflatex",
+    }
+    with (
+        patch("packman.downloader._download", return_value=apk_bytes) as mock_dl,
+        patch("packman.downloader._CACHE_DIR", tmp_path),
+    ):
+        fetch_apk_package(cfg, force=True)  # populates cache
+        fetch_apk_package(cfg, force=False)  # should use cache
+        assert mock_dl.call_count == 1, "_download called more than once — cache miss"

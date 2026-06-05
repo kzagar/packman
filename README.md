@@ -181,6 +181,34 @@ Assets are cached under `~/.local/share/packman/downloads/`. On subsequent build
 
 When a release contains a `{asset}.sig` and `{asset}.pem` asset pair (Sigstore keyless signing, used by projects like Caddy), packman verifies the signature automatically before caching using `cosign verify-blob`. If `cosign` is not installed a warning is printed and the download proceeds without verification.
 
+## Downloading and Extracting Files from APK Packages
+
+Packages can also extract files directly from Alpine `.apk` packages hosted at arbitrary URLs. Add an `apk_source` key to any `[[tool.packman.package]]` entry.
+
+This can be a single table or an array of tables:
+
+```toml
+[[tool.packman.package]]
+name = "my-texlive"
+description = "TeX Live tools"
+types = ["apk"]
+
+# Single file extraction
+[[tool.packman.package.apk_source]]
+url = "https://example.com/repo/texlive-1.0.apk"
+extract = "usr/bin/pdflatex"
+install = "/usr/bin/pdflatex"
+
+# Multiple files extraction
+[[tool.packman.package.apk_source]]
+url = "https://example.com/repo/texlive-1.0.apk"
+[tool.packman.package.apk_source.files]
+"usr/bin/pdflatex" = "/usr/bin/pdflatex"
+"tex.fmt"          = "/usr/share/texmf/tex.fmt"
+```
+
+APKs are downloaded and cached under `~/.local/share/packman/downloads/apk-packages/`. Use `--force` to bypass this cache and force re-downloading.
+
 ## Command-Line Wrappers
 
 Packman can automatically generate shell wrappers for your Python modules and place them in `/usr/bin`. This is useful for exposing CLI tools installed in `/usr/share/`.
