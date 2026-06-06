@@ -266,13 +266,16 @@ def get_project_version(pyproject_path):
         timestamp_int, tz=datetime.timezone.utc
     ).strftime("%Y%m%d.%H%M%S")
 
-    # Try finding version in pyproject.toml
+    # Try finding version in pyproject.toml or Cargo.toml
     base_version = "0.1.0"
-    if pyproject_path.exists():
+    if pyproject_path and pyproject_path.exists():
         try:
             with open(pyproject_path, "rb") as f:
                 data = tomllib.load(f)
-                base_version = data.get("project", {}).get("version", base_version)
+                if pyproject_path.name == "Cargo.toml":
+                    base_version = data.get("package", {}).get("version", base_version)
+                else:
+                    base_version = data.get("project", {}).get("version", base_version)
         except (ImportError, KeyError, ValueError):
             pass
 

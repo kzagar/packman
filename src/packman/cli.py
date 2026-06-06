@@ -17,13 +17,14 @@ from .downloader import fetch_apk_package, fetch_github_binary
 from .utils import get_project_version, to_unix
 
 
-def find_pyproject():
-    """Finds pyproject.toml in current or parent directories."""
+def find_project_file():
+    """Finds pyproject.toml or Cargo.toml in current or parent directories."""
     curr = Path.cwd()
     while curr != curr.parent:
-        p = curr / "pyproject.toml"
-        if p.exists():
-            return p
+        for filename in ["pyproject.toml", "Cargo.toml"]:
+            p = curr / filename
+            if p.exists():
+                return p
         curr = curr.parent
     return None
 
@@ -513,14 +514,18 @@ def _build_pkg(pkg_cfg, base_dir, context):
 def build_command(args):
     # pylint: disable=too-many-locals
     """Processes the 'build' command."""
-    pyproject_path = find_pyproject()
+    pyproject_path = find_project_file()
     if not pyproject_path:
-        print("Error: pyproject.toml not found.")
+        print("Error: pyproject.toml or Cargo.toml not found.")
         sys.exit(1)
 
     with open(pyproject_path, "rb") as f:
         pyproject_data = tomllib.load(f)
     config = pyproject_data.get("tool", {}).get("packman", {})
+    if not config and pyproject_path.name == "Cargo.toml":
+        config = (
+            pyproject_data.get("package", {}).get("metadata", {}).get("packman", {})
+        )
 
     version, timestamp = get_project_version(pyproject_path)
     globals_cfg = {
@@ -569,7 +574,7 @@ def build_command(args):
 
 def main():
     """Main entry point."""
-    pyproject_path = find_pyproject()
+    pyproject_path = find_project_file()
     version = packman_version
     if version == "VERSION_NOT_SET" and pyproject_path:
         version, _ = get_project_version(pyproject_path)

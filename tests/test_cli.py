@@ -18,7 +18,7 @@ def test_cli_build_no_config(tmp_path, capsys):
                     pass
 
                 captured = capsys.readouterr()
-                assert "pyproject.toml not found" in captured.out
+                assert "pyproject.toml or Cargo.toml not found" in captured.out
                 mock_exit.assert_called_once_with(1)
 
 
