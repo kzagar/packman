@@ -124,3 +124,34 @@ description = "Test"
     assert custom_dir.exists()
     debs = list(custom_dir.glob("test-pkg-short_*.deb"))
     assert len(debs) == 1
+
+
+def test_download_and_extract_pip_deps_with_custom_index():
+    # pylint: disable=import-outside-toplevel,broad-exception-caught
+    """Test that custom pip index options are passed to pip download command."""
+    from packman.cli import _download_and_extract_pip_deps
+
+    pkg_cfg = {
+        "name": "test-pkg",
+        "pip_install": ["requests"],
+        "pip_index_url": "https://my-index.com/simple",
+        "pip_extra_index_url": ["https://extra-index.com/simple"],
+    }
+    context = {
+        "globals_cfg": {},
+        "built_packages": {},
+    }
+
+    with mock.patch("subprocess.check_call") as mock_check_call:
+        with mock.patch("zipfile.ZipFile"):
+            try:
+                _download_and_extract_pip_deps(pkg_cfg, "deb", "x86_64", context)
+            except Exception:
+                pass
+
+            assert mock_check_call.called
+            args = mock_check_call.call_args[0][0]
+            assert "--index-url" in args
+            assert "https://my-index.com/simple" in args
+            assert "--extra-index-url" in args
+            assert "https://extra-index.com/simple" in args

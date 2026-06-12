@@ -224,7 +224,7 @@ def _get_pip_platform(target_arch, packager_type):
 
 
 def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context):
-    # pylint: disable=too-many-locals
+    # pylint: disable=too-many-locals,too-many-branches,too-many-statements
     """Downloads pip dependencies for target_arch/packager_type and returns extra data_files."""
     pip_install = pkg_cfg.get("pip_install")
     if pip_install is None:
@@ -270,6 +270,24 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
     if platform:
         cmd.extend(["--platform", platform])
 
+    pip_index_url = pkg_cfg.get("pip_index_url") or globals_cfg.get("pip_index_url")
+    if pip_index_url:
+        if isinstance(pip_index_url, list):
+            for url in pip_index_url:
+                cmd.extend(["--index-url", url])
+        else:
+            cmd.extend(["--index-url", pip_index_url])
+
+    pip_extra_index_url = pkg_cfg.get("pip_extra_index_url") or globals_cfg.get(
+        "pip_extra_index_url"
+    )
+    if pip_extra_index_url:
+        if isinstance(pip_extra_index_url, list):
+            for url in pip_extra_index_url:
+                cmd.extend(["--extra-index-url", url])
+        else:
+            cmd.extend(["--extra-index-url", pip_extra_index_url])
+
     cmd.extend(pip_install)
 
     plat_str = platform or "any"
@@ -295,8 +313,20 @@ def _download_and_extract_pip_deps(pkg_cfg, packager_type, target_arch, context)
                 "--implementation",
                 "cp",
                 "--only-binary=:all:",
-                *pip_install,
             ]
+            if pip_index_url:
+                if isinstance(pip_index_url, list):
+                    for url in pip_index_url:
+                        cmd_retry.extend(["--index-url", url])
+                else:
+                    cmd_retry.extend(["--index-url", pip_index_url])
+            if pip_extra_index_url:
+                if isinstance(pip_extra_index_url, list):
+                    for url in pip_extra_index_url:
+                        cmd_retry.extend(["--extra-index-url", url])
+                else:
+                    cmd_retry.extend(["--extra-index-url", pip_extra_index_url])
+            cmd_retry.extend(pip_install)
             try:
                 subprocess.check_call(
                     cmd_retry, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -533,6 +563,8 @@ def build_command(args):
         "section": config.get("section", "utils"),
         "priority": config.get("priority", "optional"),
         "types": config.get("types"),
+        "pip_index_url": config.get("pip_index_url"),
+        "pip_extra_index_url": config.get("pip_extra_index_url"),
     }
 
     context = {
