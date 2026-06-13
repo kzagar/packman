@@ -1,7 +1,11 @@
 """Tests for packman CLI."""
 
 from unittest import mock
-from packman.cli import main
+from packman.cli import (
+    main,
+    _detect_rust_triple,
+    _run_rust_build,
+)
 
 
 def test_cli_build_no_config(tmp_path, capsys):
@@ -155,3 +159,143 @@ def test_download_and_extract_pip_deps_with_custom_index():
             assert "https://my-index.com/simple" in args
             assert "--extra-index-url" in args
             assert "https://extra-index.com/simple" in args
+
+
+# ── Rust build helpers ─────────────────────────────────────────────────────
+
+
+def test_detect_rust_triple_from_src_path():
+    """Triple is extracted from target/<triple>/release/<bin> src path."""
+    pkg_cfg = {
+        "files": [
+            {
+                "src": "target/aarch64-unknown-linux-musl/release/rws",
+                "dst": "/usr/bin/rws",
+            },
+        ]
+    }
+    assert (
+        _detect_rust_triple(pkg_cfg, "aarch64_cortex-a53")
+        == "aarch64-unknown-linux-musl"
+    )
+
+
+def test_detect_rust_triple_from_src_path_dict():
+    """Triple extraction works when files is a dict (src → dst)."""
+    pkg_cfg = {
+        "files": {
+            "target/x86_64-unknown-linux-musl/release/rws": "/usr/bin/rws",
+        }
+    }
+    assert _detect_rust_triple(pkg_cfg, "amd64") == "x86_64-unknown-linux-musl"
+
+
+def test_detect_rust_triple_fallback_to_arch_map():
+    """Falls back to _ARCH_TO_RUST_TRIPLE when files have no cargo output path."""
+    pkg_cfg = {"files": [{"src": "scripts/rws.init", "dst": "/etc/init.d/rws"}]}
+    assert _detect_rust_triple(pkg_cfg, "amd64") == "x86_64-unknown-linux-musl"
+    assert (
+        _detect_rust_triple(pkg_cfg, "aarch64_cortex-a53")
+        == "aarch64-unknown-linux-musl"
+    )
+
+
+def test_detect_rust_triple_unknown_arch():
+    """Returns None when no triple can be determined."""
+    pkg_cfg = {"files": [{"src": "scripts/wrapper.sh", "dst": "/usr/bin/app"}]}
+    assert _detect_rust_triple(pkg_cfg, "noarch") is None
+
+
+def test_run_rust_build_uses_cross_when_available(tmp_path):
+    """Uses 'cross' when it is on PATH."""
+    cargo_toml = tmp_path / "Cargo.toml"
+    cargo_toml.write_text(
+        '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+
+    with mock.patch("shutil.which", return_value="/usr/bin/cross"):
+        with mock.patch(
+            "subprocess.run", return_value=mock.Mock(returncode=0)
+        ) as mock_run:
+            _run_rust_build("aarch64-unknown-linux-musl", tmp_path)
+            cmd = mock_run.call_args[0][0]
+            assert cmd[0] == "cross"
+            assert "--target" in cmd
+            assert "aarch64-unknown-linux-musl" in cmd
+
+
+def test_run_rust_build_falls_back_to_cargo(tmp_path):
+    """Falls back to 'cargo' when 'cross' is not installed."""
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+
+    with mock.patch("shutil.which", return_value=None):
+        with mock.patch(
+            "subprocess.run", return_value=mock.Mock(returncode=0)
+        ) as mock_run:
+            _run_rust_build("x86_64-unknown-linux-musl", tmp_path)
+            cmd = mock_run.call_args[0][0]
+            assert cmd[0] == "cargo"
+
+
+def test_run_rust_build_raises_on_failure(tmp_path):
+    """Raises RuntimeError when the build command exits non-zero."""
+    (tmp_path / "Cargo.toml").write_text(
+        '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+
+    with mock.patch("shutil.which", return_value=None):
+        with mock.patch("subprocess.run", return_value=mock.Mock(returncode=1)):
+            try:
+                _run_rust_build("x86_64-unknown-linux-musl", tmp_path)
+                assert False, "Expected RuntimeError"
+            except RuntimeError as exc:
+                assert "Rust build failed" in str(exc)
+
+
+def test_run_rust_build_missing_cargo_toml(tmp_path):
+    """Raises RuntimeError when Cargo.toml does not exist."""
+    try:
+        _run_rust_build("x86_64-unknown-linux-musl", tmp_path)
+        assert False, "Expected RuntimeError"
+    except RuntimeError as exc:
+        assert "Cargo.toml not found" in str(exc)
+
+
+def test_no_rust_build_flag_skips_compilation(tmp_path):
+    """--no-rust-build prevents _run_rust_build from being called."""
+    cargo_toml = tmp_path / "Cargo.toml"
+    cargo_toml.write_text(
+        """
+[package]
+name = "myapp"
+version = "0.1.0"
+edition = "2021"
+
+[[tool.packman.package]]
+name = "myapp"
+types = ["deb"]
+architectures = ["amd64"]
+
+[[tool.packman.package.files]]
+src = "target/x86_64-unknown-linux-musl/release/myapp"
+dst = "/usr/bin/myapp"
+""",
+        encoding="utf-8",
+    )
+
+    # Create a fake binary so packman doesn't fail on missing file
+    target_dir = tmp_path / "target" / "x86_64-unknown-linux-musl" / "release"
+    target_dir.mkdir(parents=True)
+    (target_dir / "myapp").write_bytes(b"\x7fELF fake binary")
+
+    with mock.patch("pathlib.Path.cwd", return_value=tmp_path):
+        with mock.patch(
+            "sys.argv",
+            ["packman", "build", "--no-rust-build", "--output-dir", str(tmp_path)],
+        ):
+            with mock.patch("subprocess.check_output", side_effect=FileNotFoundError):
+                with mock.patch("packman.cli._run_rust_build") as mock_build:
+                    main()
+                    mock_build.assert_not_called()

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import sys
 import subprocess
 import tempfile
@@ -15,6 +16,24 @@ from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
 from .downloader import fetch_apk_package, fetch_github_binary
 from .utils import get_project_version, to_unix
+
+# Mapping from packman/OpenWrt architecture names to Rust target triples.
+# Used by the automatic Rust build step when a package file src path does NOT
+# already encode the triple (e.g. a plain ``target/release/bin`` path).
+_ARCH_TO_RUST_TRIPLE = {
+    # x86-64
+    "x86_64": "x86_64-unknown-linux-musl",
+    "amd64": "x86_64-unknown-linux-musl",
+    # AArch64 (OpenWrt vendor-qualified and generic)
+    "aarch64": "aarch64-unknown-linux-musl",
+    "arm64": "aarch64-unknown-linux-musl",
+    "aarch64_cortex-a53": "aarch64-unknown-linux-musl",
+    "aarch64_cortex-a72": "aarch64-unknown-linux-musl",
+    "aarch64_generic": "aarch64-unknown-linux-musl",
+    # ARMv7
+    "armv7": "armv7-unknown-linux-musleabihf",
+    "armv7l": "armv7-unknown-linux-musleabihf",
+}
 
 
 def find_project_file():
@@ -484,6 +503,54 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     context["built_packages"][key] = (path, p_type)
 
 
+def _detect_rust_triple(pkg_cfg, target_arch):
+    """Detects the Rust target triple for a package.
+
+    Checks each ``files`` entry: if the ``src`` path starts with
+    ``target/<triple>/release/`` the triple is extracted directly.
+    Falls back to mapping *target_arch* via ``_ARCH_TO_RUST_TRIPLE``.
+    Returns ``None`` if no triple can be determined.
+    """
+    files_cfg = pkg_cfg.get("files", [])
+    if isinstance(files_cfg, list):
+        for f_cfg in files_cfg:
+            src = f_cfg.get("src", "")
+            parts = Path(src).parts
+            # Expect: target/<triple>/release/<bin>
+            if len(parts) >= 4 and parts[0] == "target" and parts[2] == "release":
+                return parts[1]
+    elif isinstance(files_cfg, dict):
+        for src in files_cfg:
+            parts = Path(src).parts
+            if len(parts) >= 4 and parts[0] == "target" and parts[2] == "release":
+                return parts[1]
+
+    # Fall back to arch mapping
+    return _ARCH_TO_RUST_TRIPLE.get(target_arch.lower())
+
+
+def _run_rust_build(triple, base_dir):
+    """Runs ``cross build`` (or ``cargo build``) for *triple* inside *base_dir*.
+
+    Uses ``cross`` when available for transparent cross-compilation (Docker-
+    backed); falls back to plain ``cargo`` for native / host builds.
+    Raises ``RuntimeError`` on build failure.
+    """
+    cargo_toml = base_dir / "Cargo.toml"
+    if not cargo_toml.exists():
+        raise RuntimeError(f"Cargo.toml not found in {base_dir}; cannot run Rust build")
+
+    use_cross = shutil.which("cross") is not None
+    tool = "cross" if use_cross else "cargo"
+    cmd = [tool, "build", "--release", "--target", triple]
+    print(f"  [rust] {' '.join(cmd)}", flush=True)
+    result = subprocess.run(cmd, cwd=base_dir, check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Rust build failed (exit {result.returncode}): {' '.join(cmd)}"
+        )
+
+
 def _build_pkg(pkg_cfg, base_dir, context):
     # pylint: disable=too-many-locals
     """Builds a single package (DEB and/or IPK/APK)."""
@@ -505,6 +572,15 @@ def _build_pkg(pkg_cfg, base_dir, context):
         architectures = [architectures]
 
     for target_arch in architectures:
+        # ── Rust build (auto-detected from file src paths or arch mapping) ──
+        if not getattr(args, "no_rust_build", False):
+            rust_triple = _detect_rust_triple(pkg_cfg, target_arch)
+            if rust_triple is not None:
+                already_built = context.setdefault("rust_built_triples", set())
+                if rust_triple not in already_built:
+                    _run_rust_build(rust_triple, base_dir)
+                    already_built.add(rust_triple)
+
         # Resolve github release version/files for this architecture
         _, github_version = _resolve_github_releases(
             pkg_cfg, pkg_arch=target_arch, force=args.force
@@ -651,6 +727,16 @@ def main():
         metavar="TAG",
         help="apk-tools release tag to download when auto-installing "
         "(e.g. v3.0.6); defaults to the latest stable release",
+    )
+    base_parser.add_argument(
+        "--no-rust-build",
+        action="store_true",
+        dest="no_rust_build",
+        help=(
+            "Skip the automatic Rust compilation step. "
+            "Use this when binaries are pre-built by the CI pipeline "
+            "before invoking packman."
+        ),
     )
 
     parser = argparse.ArgumentParser(

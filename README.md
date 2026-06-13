@@ -75,6 +75,59 @@ By default, packages are built and saved in the `build/` subdirectory. This dire
 packman -o custom-output-dir
 ```
 
+## Rust Projects
+
+Packman supports **Rust/Cargo projects** in addition to Python. Point the project file discovery at a `Cargo.toml` and define packages under `[tool.packman]` (TOML table, read directly by packman) or `[package.metadata.packman]` (the standard Cargo metadata location).
+
+### Auto-compilation
+
+When packman finds a `files` entry whose `src` starts with `target/<triple>/release/`, it **automatically builds the binary** before packaging:
+
+```bash
+cross build --release --target <triple>   # if 'cross' is on PATH
+cargo build --release --target <triple>   # otherwise (host build only)
+```
+
+The triple is derived from the `src` path first; if all `src` paths are non-Cargo outputs (e.g. config files), packman falls back to mapping the package `architecture` value via a built-in arch→triple table (e.g. `aarch64_cortex-a53` → `aarch64-unknown-linux-musl`, `amd64` → `x86_64-unknown-linux-musl`).
+
+Each unique triple is built only once even when multiple packages share the same target.
+
+### Example `Cargo.toml`
+
+```toml
+[tool.packman]
+maintainer = "You <you@example.com>"
+section = "net"
+
+# OpenWrt / AArch64 APK
+[[tool.packman.package]]
+name = "myapp"
+types = ["apk"]
+architectures = ["aarch64_cortex-a53"]
+
+[[tool.packman.package.files]]
+src = "target/aarch64-unknown-linux-musl/release/myapp"
+dst = "/usr/bin/myapp"
+
+# x86-64 Linux DEB
+[[tool.packman.package]]
+name = "myapp"
+types = ["deb"]
+architectures = ["amd64"]
+
+[[tool.packman.package.files]]
+src = "target/x86_64-unknown-linux-musl/release/myapp"
+dst = "/usr/bin/myapp"
+```
+
+### Skipping the build step
+
+When your CI pipeline compiles binaries before invoking packman, pass `--no-rust-build` to skip the automatic compilation step:
+
+```bash
+packman build --no-rust-build
+```
+
 ## Downloading Binaries from GitHub / GitLab Releases
 
 Packages can include binaries downloaded automatically from a GitHub or GitLab releases page. Add a `github_release` key to any `[[tool.packman.package]]` entry:
