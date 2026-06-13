@@ -23,6 +23,7 @@ inputs:
   gh_pat:
     description: 'GitHub PAT for private repo access'
     required: false
+    default: ${{ github.token }}
 
 runs:
   using: "composite"
