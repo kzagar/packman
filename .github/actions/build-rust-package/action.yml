@@ -1,0 +1,62 @@
+name: 'Build Rust Packages'
+description: 'Standardized job for building Rust packages using cross and packman.'
+
+inputs:
+  package_artifact_name:
+    description: 'Name for the package artifact'
+    required: true
+  rust_targets:
+    description: 'Rust targets to install'
+    required: false
+    default: 'aarch64-unknown-linux-musl, x86_64-unknown-linux-musl'
+  gh_pat:
+    description: 'GitHub PAT for private repo access'
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Rust stable
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.rust_targets }}
+
+    - name: Cache rust dependencies
+      uses: Swatinem/rust-cache@v2
+
+    - name: Install cross
+      shell: bash
+      run: cargo install cross --git https://github.com/cross-rs/cross --locked
+
+    - name: Set up Python
+      uses: actions/setup-python@v6
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v8.1.0
+      with:
+        enable-cache: true
+
+    - name: Checkout packman
+      uses: actions/checkout@v6
+      with:
+        repository: kzagar/packman
+        token: ${{ inputs.gh_pat }}
+        path: packman-tool
+        persist-credentials: false
+
+    - name: Install packman
+      shell: bash
+      run: uv tool install ./packman-tool
+
+    - name: Build and package
+      shell: bash
+      run: packman build
+
+    - name: Upload artifacts
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.package_artifact_name }}
+        path: |
+          build/*.deb
+          build/*.ipk
+          build/*.apk
