@@ -93,6 +93,9 @@ def _payload_has_native_binary(data_files):
                         return True
             except OSError:
                 continue
+        elif isinstance(value, bytes):
+            if value.startswith(b"\x7fELF"):
+                return True
     return False
 
 
