@@ -317,7 +317,7 @@ This command will:
 2. Look for a `packman.toml` file in the current directory.
 3. Transfer, install, and run post-install scripts on the configured hosts.
 
-The optional `--reinstall` flag forces the reinstallation of packages even if the same version is already installed (uses `--force-all` for DEB and `--force-reinstall` for IPK).
+The optional `--reinstall` flag forces the reinstallation of packages even if the same version is already installed (`--force-all` for DEB, `--force-reinstall` for IPK, and `apk del` followed by `apk add` for APK).
 
 ### packman.toml
 
@@ -345,6 +345,21 @@ script = "my-app --version" # Optional post-install script
 **OS-Aware Connections**:
 - On **Windows**: Packman uses `plink` and `pscp`. If `putty_id` is specified, it uses that session. For `ipk` types, it automatically adds the `-scp` flag to `pscp`.
 - On **Linux/macOS**: Packman uses standard `ssh` and `scp`.
+
+## Windows
+
+Packman runs on Windows but **APK building requires WSL** — `apk.static` is a Linux binary that cannot execute natively on Windows. The pure-Python fallback (`--apk-builder python`) produces APK v2 archives that OpenWrt 25+ (APK v3) rejects with `unexpected end of file`.
+
+Install packman inside WSL and run all APK builds from there:
+
+```bash
+# In WSL
+uv tool install /mnt/c/Users/<you>/Projects/packman
+cd /mnt/c/Users/<you>/Projects/<project>
+packman --deploy --reinstall
+```
+
+DEB builds and deployment (SSH/SCP via `plink`/`pscp`) still work natively on Windows.
 
 ## Development
 

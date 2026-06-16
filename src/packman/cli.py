@@ -506,12 +506,13 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     context["built_packages"][key] = (path, p_type)
 
 
-def _detect_rust_triple(pkg_cfg, target_arch):
+def _detect_rust_triple(pkg_cfg, target_arch, base_dir=None):
     """Detects the Rust target triple for a package.
 
     Checks each ``files`` entry: if the ``src`` path starts with
     ``target/<triple>/release/`` the triple is extracted directly.
-    Falls back to mapping *target_arch* via ``_ARCH_TO_RUST_TRIPLE``.
+    Falls back to mapping *target_arch* via ``_ARCH_TO_RUST_TRIPLE`` only
+    when a Cargo.toml exists in *base_dir* (i.e. this is a Rust project).
     Returns ``None`` if no triple can be determined.
     """
     files_cfg = pkg_cfg.get("files", [])
@@ -528,7 +529,9 @@ def _detect_rust_triple(pkg_cfg, target_arch):
             if len(parts) >= 4 and parts[0] == "target" and parts[2] == "release":
                 return parts[1]
 
-    # Fall back to arch mapping
+    # Fall back to arch mapping only when this is actually a Rust project
+    if base_dir is None or not (base_dir / "Cargo.toml").exists():
+        return None
     return _ARCH_TO_RUST_TRIPLE.get(target_arch.lower())
 
 
@@ -577,7 +580,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
     for target_arch in architectures:
         # ── Rust build (auto-detected from file src paths or arch mapping) ──
         if not getattr(args, "no_rust_build", False):
-            rust_triple = _detect_rust_triple(pkg_cfg, target_arch)
+            rust_triple = _detect_rust_triple(pkg_cfg, target_arch, base_dir)
             if rust_triple is not None:
                 already_built = context.setdefault("rust_built_triples", set())
                 if rust_triple not in already_built:

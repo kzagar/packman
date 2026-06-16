@@ -1,5 +1,7 @@
 # AI Agent Instructions
 
+**Read [README.md](README.md) before making any changes.** It documents user-facing features, configuration, CLI flags, and platform-specific constraints (including the WSL requirement for APK builds on Windows).
+
 To ensure project quality and avoid CI/CD pipeline failures, all AI agents and contributors must follow the established quality standards.
 
 ## Mandatory QA Steps

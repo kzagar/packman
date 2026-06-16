@@ -190,14 +190,21 @@ def test_detect_rust_triple_from_src_path_dict():
     assert _detect_rust_triple(pkg_cfg, "amd64") == "x86_64-unknown-linux-musl"
 
 
-def test_detect_rust_triple_fallback_to_arch_map():
-    """Falls back to _ARCH_TO_RUST_TRIPLE when files have no cargo output path."""
+def test_detect_rust_triple_fallback_to_arch_map(tmp_path):
+    """Falls back to _ARCH_TO_RUST_TRIPLE when files have no cargo output path and Cargo.toml exists."""
+    (tmp_path / "Cargo.toml").write_text("[package]")
     pkg_cfg = {"files": [{"src": "scripts/rws.init", "dst": "/etc/init.d/rws"}]}
-    assert _detect_rust_triple(pkg_cfg, "amd64") == "x86_64-unknown-linux-musl"
+    assert _detect_rust_triple(pkg_cfg, "amd64", tmp_path) == "x86_64-unknown-linux-musl"
     assert (
-        _detect_rust_triple(pkg_cfg, "aarch64_cortex-a53")
+        _detect_rust_triple(pkg_cfg, "aarch64_cortex-a53", tmp_path)
         == "aarch64-unknown-linux-musl"
     )
+
+
+def test_detect_rust_triple_no_base_dir_returns_none():
+    """Returns None when base_dir is not given (no Cargo.toml check possible)."""
+    pkg_cfg = {"files": [{"src": "scripts/rws.init", "dst": "/etc/init.d/rws"}]}
+    assert _detect_rust_triple(pkg_cfg, "amd64") is None
 
 
 def test_detect_rust_triple_unknown_arch():
