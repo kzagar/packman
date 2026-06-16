@@ -194,7 +194,9 @@ def test_detect_rust_triple_fallback_to_arch_map(tmp_path):
     """Falls back to _ARCH_TO_RUST_TRIPLE when no cargo path in files but Cargo.toml exists."""
     (tmp_path / "Cargo.toml").write_text("[package]")
     pkg_cfg = {"files": [{"src": "scripts/rws.init", "dst": "/etc/init.d/rws"}]}
-    assert _detect_rust_triple(pkg_cfg, "amd64", tmp_path) == "x86_64-unknown-linux-musl"
+    assert (
+        _detect_rust_triple(pkg_cfg, "amd64", tmp_path) == "x86_64-unknown-linux-musl"
+    )
     assert (
         _detect_rust_triple(pkg_cfg, "aarch64_cortex-a53", tmp_path)
         == "aarch64-unknown-linux-musl"
