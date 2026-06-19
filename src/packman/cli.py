@@ -3,6 +3,7 @@
 import argparse
 import os
 import shutil
+import re
 import sys
 import subprocess
 import tempfile
@@ -660,6 +661,14 @@ def build_command(args):
     }
 
     packages = config.get("package", [])
+    if getattr(args, "filter", None):
+        try:
+            pattern = re.compile(args.filter)
+            packages = [pkg for pkg in packages if pattern.search(pkg.get("name", ""))]
+        except re.error as e:
+            print(f"Error: Invalid filter regex: {e}")
+            sys.exit(1)
+
     if not packages:
         print("No packages defined in [tool.packman.package].")
     else:
@@ -705,6 +714,10 @@ def main():
     )
     base_parser.add_argument(
         "-o", "--output-dir", default="build", help="Output directory"
+    )
+    base_parser.add_argument(
+        "--filter",
+        help="Filter packages to be processed by name (supports regex)",
     )
     base_parser.add_argument(
         "--apk-builder",
