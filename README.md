@@ -32,13 +32,18 @@ uv tool install --force .
 
 ### Building Packages
 
-Define your packages in `pyproject.toml`:
+Define your packages in `pyproject.toml`. Because `tool.packman.package` is defined with double brackets (`[[ ]]`), it acts as an array of tables in TOML, allowing you to configure multiple packages. Sub-tables (like `files`, `wrapper`) always apply to the **most recently declared** `[[tool.packman.package]]` above them.
+
+Global settings defined directly under `[tool.packman]` (like `maintainer`, `section`, or default `types`) serve as defaults for all packages, unless specifically overridden within a package definition.
 
 ```toml
 [tool.packman]
 maintainer = "Your Name <you@example.com>"
 types = ["deb", "ipk"]
 
+# ==========================================
+# First Package
+# ==========================================
 [[tool.packman.package]]
 name = "my-package"
 description = "A sample package"
@@ -61,6 +66,21 @@ postinst = "scripts/postinst-deb"
 
 [tool.packman.package.scripts.ipk]
 postinst = "scripts/postinst-ipk"
+
+# ==========================================
+# Second Package
+# ==========================================
+[[tool.packman.package]]
+name = "my-other-package"
+description = "Another sample package"
+types = ["deb"] # Override to only build a deb package
+
+[tool.packman.package.files]
+"src/other_app" = "/usr/share/my-other-package"
+
+[[tool.packman.package.wrapper]]
+name = "my-other-app"
+module = "other_app.main"
 ```
 
 Then run:
