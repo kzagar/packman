@@ -143,7 +143,7 @@ def _http_get(api_url, headers=None):
             h["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(api_url, headers=h)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=120) as resp:
             return json.loads(resp.read())
     except urllib.error.HTTPError as exc:
         exc.msg = f"{exc.msg} (URL: {api_url})"
