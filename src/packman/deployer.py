@@ -140,23 +140,27 @@ class Deployer:
                     continue
 
                 # Install
-                if pkg_type == "deb":
-                    force_flag = " --force-all" if reinstall else ""
-                    install_cmd = f"dpkg -i{force_flag} {remote_name}"
-                elif pkg_type == "apk":
-                    if reinstall:
-                        self._run_cmd(f"apk del {pkg_name}", host_id)
-                    install_cmd = f"apk add --allow-untrusted {remote_name}"
-                else:
-                    force_flag = " --force-reinstall" if reinstall else ""
-                    install_cmd = f"opkg install{force_flag} {remote_name}"
+                host_type = host.get("type", "").lower()
+                install_cmd = None
+                if not host_type or host_type == pkg_type:
+                    if pkg_type == "deb":
+                        force_flag = " --force-all" if reinstall else ""
+                        install_cmd = f"dpkg -i{force_flag} {remote_name}"
+                    elif pkg_type == "apk":
+                        if reinstall:
+                            self._run_cmd(f"apk del {pkg_name}", host_id)
+                        install_cmd = f"apk add --allow-untrusted {remote_name}"
+                    else:
+                        force_flag = " --force-reinstall" if reinstall else ""
+                        install_cmd = f"opkg install{force_flag} {remote_name}"
 
-                code, out, err = self._run_cmd(install_cmd, host_id)
-                if code != 0:
-                    print("[FAILURE] Installation failed:")
-                    print(err)
-                    print(out)
-                    continue
+                if install_cmd:
+                    code, out, err = self._run_cmd(install_cmd, host_id)
+                    if code != 0:
+                        print("[FAILURE] Installation failed:")
+                        print(err)
+                        print(out)
+                        continue
 
                 # Post-install script
                 if post_script:
