@@ -142,8 +142,16 @@ def _http_get(api_url, headers=None):
         if token:
             h["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(api_url, headers=h)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        exc.msg = f"{exc.msg} (URL: {api_url})"
+        raise
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, str):
+            exc.reason = f"{exc.reason} (URL: {api_url})"
+        raise
 
 
 def _normalize_github_release(info):
@@ -291,8 +299,16 @@ def _find_cert_asset(assets, asset_name):
 
 def _download(url):
     req = urllib.request.Request(url, headers={"User-Agent": "packman"})
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        return resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        exc.msg = f"{exc.msg} (URL: {url})"
+        raise
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, str):
+            exc.reason = f"{exc.reason} (URL: {url})"
+        raise
 
 
 def _member_matches(name, requested):
