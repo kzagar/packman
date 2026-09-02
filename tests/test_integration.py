@@ -421,3 +421,27 @@ def test_fetch_apk_package_cache(tmp_path):
         fetch_apk_package(cfg, force=True)  # populates cache
         fetch_apk_package(cfg, force=False)  # should use cache
         assert mock_dl.call_count == 1, "_download called more than once — cache miss"
+
+
+def test_apk_packager_build_crlf(tmp_path):
+    """Test that ApkPackager converts CRLF to Unix LF line endings."""
+    script_path = tmp_path / "gdrive-sync"
+    script_path.write_bytes(b"#!/bin/sh\r\necho gdrive sync\r\n")
+
+    metadata = {
+        "Package": "gdrive-sync",
+        "Version": "1.0.0",
+        "Architecture": "all",
+        "Maintainer": "Test <test@example.com>",
+        "Description": "Test gdrive sync",
+        "_timestamp": 1234567890,
+    }
+    payload = {
+        "data_files": {
+            "usr/bin/gdrive-sync": script_path,
+            "etc/gdrive.conf": "SRC=1\r\nDST=2\r\n",
+        },
+    }
+
+    pkg_path, _ = ApkPackager(metadata, payload).build(output_dir=tmp_path)
+    assert Path(pkg_path).exists()

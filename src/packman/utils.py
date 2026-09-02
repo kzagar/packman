@@ -15,25 +15,25 @@ import tomllib
 
 
 def to_unix(content):
-    """Converts line endings to LF and returns as string (or bytes)."""
+    """Converts line endings to LF and returns as string (or bytes/Path)."""
     if isinstance(content, Path):
-        try:
-            with open(content, "rb") as f:
-                chunk = f.read(1024)
-                if b"\x00" in chunk:
-                    return content
-        except Exception:  # pylint: disable=broad-exception-caught
-            pass
-
-        with open(content, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read()
-    elif isinstance(content, str):
-        text = content
-    elif isinstance(content, bytes):
-        return content.replace(b"\r\n", b"\n")
-    else:
+        if content.is_file():
+            try:
+                with open(content, "rb") as f:
+                    if b"\x00" not in f.read(1024):
+                        with open(
+                            content, "r", encoding="utf-8", errors="replace"
+                        ) as tf:
+                            return tf.read().replace("\r\n", "\n")
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
         return content
-    return text.replace("\r\n", "\n")
+
+    if isinstance(content, str):
+        return content.replace("\r\n", "\n")
+    if isinstance(content, bytes):
+        return content.replace(b"\r\n", b"\n")
+    return content
 
 
 def reset_tar_info(tarinfo):
@@ -58,7 +58,7 @@ def create_tar_from_buffer(
     files, mtime=None, executable_patterns=None, version=None, strip_padding=False
 ):
     """Creates a tar.gz in memory from a dict of {path: content_or_path}."""
-    # pylint: disable=too-many-locals,too-many-statements
+    # pylint: disable=too-many-locals,too-many-statements,too-many-branches
     buffer = io.BytesIO()
     added_dirs = set()
     arc_mtime = mtime or int(time.time())
@@ -168,7 +168,9 @@ def create_tar_from_buffer(
                 if is_python(path, content):
                     content = process_python_content(content)
                 if isinstance(content, str):
-                    content = content.encode("utf-8")
+                    content = to_unix(content).encode("utf-8")
+                elif isinstance(content, bytes):
+                    content = to_unix(content)
                 info = tarfile.TarInfo(name=path)
                 info.size = len(content)
                 info.mtime = arc_mtime
@@ -178,25 +180,18 @@ def create_tar_from_buffer(
                 tar.addfile(info, io.BytesIO(content))
             else:
                 # content is a local path
-                if is_python(path, content):
-                    try:
-                        with open(
-                            content, "r", encoding="utf-8", errors="replace"
-                        ) as f:
-                            text = f.read()
-                        # Ensure Unix line endings
-                        text = text.replace("\r\n", "\n")
-                        new_content = process_python_content(text).encode("utf-8")
-                        info = tarfile.TarInfo(name=path)
-                        info.size = len(new_content)
-                        info.mtime = arc_mtime
-                        info.mode = 0o755 if should_be_executable(path) else 0o644
-                        info.uid = info.gid = 0
-                        info.uname = info.gname = "root"
-                        tar.addfile(info, io.BytesIO(new_content))
-                    except Exception:  # pylint: disable=broad-except
-                        # Fallback to standard add if processing fails
-                        tar.add(str(content), arcname=path, filter=local_reset_tar_info)
+                converted = to_unix(content)
+                if isinstance(converted, str):
+                    if is_python(path, content):
+                        converted = process_python_content(converted)
+                    data = converted.encode("utf-8")
+                    info = tarfile.TarInfo(name=path)
+                    info.size = len(data)
+                    info.mtime = arc_mtime
+                    info.mode = 0o755 if should_be_executable(path) else 0o644
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = "root"
+                    tar.addfile(info, io.BytesIO(data))
                 else:
                     tar.add(str(content), arcname=path, filter=local_reset_tar_info)
     tar_bytes = buffer.getvalue()

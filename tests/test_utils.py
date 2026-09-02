@@ -138,3 +138,33 @@ def test_create_tar_from_buffer_version_stamping_single_quotes():
         f = tar.extractfile("test.py")
         content = f.read().decode("utf-8")
         assert f'__version__ = "{version}"' in content
+
+
+def test_to_unix_path(tmp_path):
+    """Test to_unix with Path object having CRLF line endings."""
+    text_file = tmp_path / "script.sh"
+    text_file.write_bytes(b"#!/bin/sh\r\necho hello\r\n")
+    assert to_unix(text_file) == "#!/bin/sh\necho hello\n"
+
+    # Test binary file remains Path
+    bin_file = tmp_path / "binary.bin"
+    bin_file.write_bytes(b"\x00\x01\x02\r\n")
+    assert to_unix(bin_file) == bin_file
+
+
+def test_create_tar_from_buffer_crlf_normalization(tmp_path):
+    """Test that create_tar_from_buffer normalizes files with CRLF to LF."""
+    script_path = tmp_path / "gdrive-sync"
+    script_path.write_bytes(b"#!/bin/sh\r\necho running\r\n")
+
+    files = {
+        "usr/bin/gdrive-sync": script_path,
+        "etc/config.txt": "option1=val\r\noption2=val\r\n",
+        "etc/bytes.txt": b"line1\r\nline2\r\n",
+    }
+    tar_data = create_tar_from_buffer(files)
+
+    with tarfile.open(fileobj=io.BytesIO(tar_data), mode="r:gz") as tar:
+        for name in files:
+            f = tar.extractfile(name)
+            assert b"\r\n" not in f.read()

@@ -14,6 +14,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,6 +22,8 @@ import zipfile
 from pathlib import Path
 
 _CACHE_DIR = Path.home() / ".local/share/packman/downloads"
+_RELEASES_CACHE_DIR = Path.home() / ".local/share/packman/cache/releases"
+_RELEASE_METADATA_TTL = 86400  # 24 hours for latest releases
 
 # Maps packman/OpenWrt architecture names to Go-style release asset names.
 # Vendor-qualified variants (e.g. "aarch64_cortex-a53") are handled via
@@ -133,7 +136,7 @@ def _parse_releases_url(url):
     raise ValueError(f"Cannot parse releases URL: {url!r}")
 
 
-def _http_get(api_url, headers=None):
+def _http_get(api_url, headers=None, cached_etag=None):
     h = {"User-Agent": "packman"}
     if headers:
         h.update(headers)
@@ -141,17 +144,47 @@ def _http_get(api_url, headers=None):
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:
             h["Authorization"] = f"Bearer {token}"
+    if cached_etag:
+        h["If-None-Match"] = cached_etag
     req = urllib.request.Request(api_url, headers=h)
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
-            return json.loads(resp.read())
+            etag = resp.headers.get("ETag")
+            return json.loads(resp.read()), etag, False
     except urllib.error.HTTPError as exc:
+        if exc.code == 304:
+            return None, cached_etag, True
         exc.msg = f"{exc.msg} (URL: {api_url})"
         raise
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, str):
             exc.reason = f"{exc.reason} (URL: {api_url})"
         raise
+
+
+def _load_cached_release(cache_file, is_latest, force):
+    if not cache_file.exists() or force:
+        return None, None
+    try:
+        with open(cache_file, "r", encoding="utf-8") as f:
+            cached = json.load(f)
+        cached_data = cached.get("data")
+        cached_etag = cached.get("etag")
+        mtime = cache_file.stat().st_mtime
+        if not is_latest or (time.time() - mtime < _RELEASE_METADATA_TTL):
+            return cached_data, cached_etag
+        return None, cached_etag
+    except (OSError, json.JSONDecodeError, KeyError):
+        return None, None
+
+
+def _save_cached_release(cache_file, data, etag=None):
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(cache_file, "w", encoding="utf-8") as f:
+            json.dump({"data": data, "etag": etag}, f)
+    except (OSError, TypeError):
+        pass
 
 
 def _normalize_github_release(info):
@@ -174,56 +207,152 @@ def _normalize_gitlab_release(info):
     }
 
 
-def _fetch_github_release(owner, repo, version):
+def _fallback_from_downloads(host, namespace, project):
+    repo_downloads = _CACHE_DIR / host / namespace / project
+    if not repo_downloads.exists():
+        return None
+    tag_dirs = [d for d in repo_downloads.iterdir() if d.is_dir()]
+    if not tag_dirs:
+        return None
+    tag_dir = sorted(tag_dirs, key=lambda d: d.name)[-1]
+    assets = [
+        {"name": f.name, "browser_download_url": f"file://{f.resolve()}"}
+        for f in tag_dir.iterdir()
+        if f.is_file()
+    ]
+    if not assets:
+        return None
+    print(
+        f"    [warning] Using locally cached assets for {namespace}/{project} ({tag_dir.name})."
+    )
+    return {"tag_name": tag_dir.name, "assets": assets}
+
+
+def _read_fallback_cache(cache_file, exc, host=None, namespace=None, project=None):
+    if cache_file.exists():
+        try:
+            with open(cache_file, "r", encoding="utf-8") as f:
+                fallback_data = json.load(f).get("data")
+            if fallback_data:
+                print(
+                    f"    [warning] GitHub API rate limit hit ({exc.code}); "
+                    "using cached release metadata."
+                )
+                return fallback_data
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    if host and namespace and project:
+        from_downloads = _fallback_from_downloads(host, namespace, project)
+        if from_downloads:
+            return from_downloads
+
+    raise exc
+
+
+def _fetch_github_release(owner, repo, version, force=False):
     gh = {"Accept": "application/vnd.github+json"}
     base = f"https://api.github.com/repos/{owner}/{repo}/releases"
-    if version == "latest":
-        return _normalize_github_release(_http_get(f"{base}/latest", gh))
-    for tag in (
-        [version, f"v{version}"]
-        if not version.startswith("v")
-        else [version, version[1:]]
-    ):
+    is_latest = version == "latest"
+    cache_file = _RELEASES_CACHE_DIR / "github" / owner / repo / f"{version}.json"
+
+    cached_data, cached_etag = _load_cached_release(cache_file, is_latest, force)
+    if cached_data is not None:
+        return cached_data
+
+    tags = (
+        ["latest"]
+        if is_latest
+        else (
+            [version, f"v{version}"]
+            if not version.startswith("v")
+            else [version, version[1:]]
+        )
+    )
+
+    for tag in tags:
+        url = f"{base}/latest" if tag == "latest" else f"{base}/tags/{tag}"
         try:
-            return _normalize_github_release(_http_get(f"{base}/tags/{tag}", gh))
+            body, etag, not_modified = _http_get(url, gh, cached_etag=cached_etag)
+            if not_modified and cache_file.exists():
+                try:
+                    cache_file.touch()
+                    with open(cache_file, "r", encoding="utf-8") as f:
+                        return json.load(f).get("data")
+                except (OSError, json.JSONDecodeError):
+                    pass
+            data = _normalize_github_release(body)
+            _save_cached_release(cache_file, data, etag)
+            return data
         except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                raise
+            if exc.code == 404 and not is_latest:
+                continue
+            if exc.code in (403, 429):
+                return _read_fallback_cache(
+                    cache_file, exc, host="github.com", namespace=owner, project=repo
+                )
+            raise
     raise ValueError(f"Release {version!r} not found for {owner}/{repo}")
 
 
-def _fetch_gitlab_release(host, namespace, project, version):
+def _fetch_gitlab_release(host, namespace, project, version, force=False):
     encoded = urllib.parse.quote(f"{namespace}/{project}", safe="")
     base = f"https://{host}/api/v4/projects/{encoded}/releases"
+    is_latest = version == "latest"
+    cache_file = (
+        _RELEASES_CACHE_DIR / "gitlab" / host / namespace / project / f"{version}.json"
+    )
+
+    cached_data, _ = _load_cached_release(cache_file, is_latest, force)
+    if cached_data is not None:
+        return cached_data
+
     if version == "latest":
         try:
-            return _normalize_gitlab_release(_http_get(f"{base}/permalink/latest"))
+            body, _, _ = _http_get(f"{base}/permalink/latest")
+            data = _normalize_gitlab_release(body)
+            _save_cached_release(cache_file, data)
+            return data
         except urllib.error.HTTPError as exc:
-            if exc.code not in (404, 403):
+            if exc.code in (403, 429):
+                return _read_fallback_cache(
+                    cache_file, exc, host=host, namespace=namespace, project=project
+                )
+            if exc.code != 404:
                 raise
-            releases = _http_get(f"{base}?per_page=1&order_by=released_at&sort=desc")
+            releases, _, _ = _http_get(
+                f"{base}?per_page=1&order_by=released_at&sort=desc"
+            )
             if not releases:
                 raise ValueError(f"No releases found for {namespace}/{project}")
-            return _normalize_gitlab_release(releases[0])
+            data = _normalize_gitlab_release(releases[0])
+            _save_cached_release(cache_file, data)
+            return data
     for tag in (
         [version, f"v{version}"]
         if not version.startswith("v")
         else [version, version[1:]]
     ):
         try:
-            return _normalize_gitlab_release(
-                _http_get(f"{base}/{urllib.parse.quote(tag, safe='')}")
-            )
+            body, _, _ = _http_get(f"{base}/{urllib.parse.quote(tag, safe='')}")
+            data = _normalize_gitlab_release(body)
+            _save_cached_release(cache_file, data)
+            return data
         except urllib.error.HTTPError as exc:
+            if exc.code in (403, 429):
+                return _read_fallback_cache(
+                    cache_file, exc, host=host, namespace=namespace, project=project
+                )
             if exc.code != 404:
                 raise
     raise ValueError(f"Release {version!r} not found for {namespace}/{project}")
 
 
-def _fetch_release(platform, host, namespace, project, version):
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def _fetch_release(platform, host, namespace, project, version, force=False):
     if platform == "github":
-        return _fetch_github_release(namespace, project, version)
-    return _fetch_gitlab_release(host, namespace, project, version)
+        return _fetch_github_release(namespace, project, version, force=force)
+    return _fetch_gitlab_release(host, namespace, project, version, force=force)
 
 
 # ---------------------------------------------------------------------------
@@ -469,7 +598,7 @@ def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
     arch = _resolve_arch(pkg_arch, release_cfg)
 
     print(f"    Fetching release info: {namespace}/{project} ({version_req})...")
-    info = _fetch_release(platform, host, namespace, project, version_req)
+    info = _fetch_release(platform, host, namespace, project, version_req, force=force)
     tag = info["tag_name"]
     version_no_v = tag.lstrip("v")
 

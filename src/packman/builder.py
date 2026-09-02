@@ -278,6 +278,32 @@ WantedBy=multi-user.target
 """
 
 
+def _copy_payload_file(content, target):
+    """Copies or writes a payload file/dir to the target destination ensuring Unix LF."""
+    if isinstance(content, Path):
+        if content.is_dir():
+            shutil.copytree(content, target, dirs_exist_ok=True)
+            for p in target.rglob("*"):
+                if p.is_file():
+                    converted = to_unix(p)
+                    if isinstance(converted, str):
+                        with open(p, "wb") as f:
+                            f.write(converted.encode("utf-8"))
+        else:
+            converted = to_unix(content)
+            if isinstance(converted, str):
+                with open(target, "wb") as f:
+                    f.write(converted.encode("utf-8"))
+            else:
+                shutil.copy2(content, target)
+    elif isinstance(content, bytes):
+        with open(target, "wb") as f:
+            f.write(to_unix(content))
+    else:
+        with open(target, "wb") as f:
+            f.write(to_unix(str(content)).encode("utf-8"))
+
+
 class BasePackager:
     """Base class for package builders."""
 
@@ -687,17 +713,7 @@ class ApkPackager(BasePackager):
                 for rel_path, content in data_files.items():
                     target = files_root / rel_path
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if isinstance(content, Path):
-                        if content.is_dir():
-                            shutil.copytree(content, target, dirs_exist_ok=True)
-                        else:
-                            shutil.copy2(content, target)
-                    elif isinstance(content, bytes):
-                        with open(target, "wb") as f:
-                            f.write(content)
-                    else:
-                        with open(target, "w", encoding="utf-8") as f:
-                            f.write(str(content))
+                    _copy_payload_file(content, target)
 
                     # Set permissions (755 for executables/scripts, 644 for others)
                     is_executable = (
@@ -756,16 +772,49 @@ class ApkPackager(BasePackager):
                         info_args.extend(["--info", f"depends:{' '.join(dep_list)}"])
 
                 # 4. Invoke apk mkpkg
-                cmd = [
-                    apk_tool,
-                    "mkpkg",
-                    *info_args,
-                    *script_args,
-                    "-F",
-                    str(files_root),
-                    "-o",
-                    str(output_path),
-                ]
+                if platform.system() == "Windows":
+
+                    def _to_wsl_path(p_val):
+                        resolved = Path(p_val).resolve()
+                        drive = resolved.drive.rstrip(":").lower()
+                        posix_path = resolved.as_posix()[len(resolved.drive) :].lstrip(
+                            "/"
+                        )
+                        return f"/mnt/{drive}/{posix_path}"
+
+                    wsl_script_args = []
+                    for i, arg in enumerate(script_args):
+                        if i > 0 and script_args[i - 1] == "--script" and ":" in arg:
+                            s_name, s_file = arg.split(":", 1)
+                            wsl_script_args.append(f"{s_name}:{_to_wsl_path(s_file)}")
+                        else:
+                            wsl_script_args.append(arg)
+
+                    cmd = [
+                        "wsl",
+                        "-d",
+                        "Ubuntu",
+                        "--",
+                        _to_wsl_path(apk_tool),
+                        "mkpkg",
+                        *info_args,
+                        *wsl_script_args,
+                        "-F",
+                        _to_wsl_path(files_root),
+                        "-o",
+                        _to_wsl_path(output_path),
+                    ]
+                else:
+                    cmd = [
+                        apk_tool,
+                        "mkpkg",
+                        *info_args,
+                        *script_args,
+                        "-F",
+                        str(files_root),
+                        "-o",
+                        str(output_path),
+                    ]
                 try:
                     subprocess.check_call(cmd)
                     return str(output_path), True
