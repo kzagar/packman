@@ -649,7 +649,7 @@ def _build_pkg(pkg_cfg, base_dir, context):
 
 
 def build_command(args):
-    # pylint: disable=too-many-locals
+    # pylint: disable=too-many-locals,too-many-branches
     """Processes the 'build' command."""
     pyproject_path = find_project_file()
     if not pyproject_path:
@@ -706,7 +706,13 @@ def build_command(args):
             if isinstance(types, str):
                 types = [types]
             types_str = ", ".join(t.upper() for t in sorted(types))
-            print(f"  {name} ({types_str})")
+            pkg_ver = _resolve_explicit_version(
+                pkg_cfg, None, version, force=args.force
+            )
+            if pkg_ver:
+                print(f"  {name} {pkg_ver} ({types_str})")
+            else:
+                print(f"  {name} ({types_str})")
             _build_pkg(pkg_cfg, pyproject_path.parent, context)
 
     if args.deploy:
