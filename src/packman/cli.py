@@ -597,6 +597,10 @@ def _build_pkg(pkg_cfg, base_dir, context):
         # each rebuild still yields a fresh package revision (-rTIMESTAMP in APK).
         # Precedence: github release tag > explicit per-package version > project.
         explicit_version = pkg_cfg.get("version")
+        if explicit_version == "latest":
+            _, explicit_version = _resolve_github_releases(
+                pkg_cfg, pkg_arch=target_arch, force=args.force
+            )
         if explicit_version and "+" in version:
             explicit_version = f"{explicit_version}+{version.split('+', 1)[1]}"
         arch_version = github_version or explicit_version or version

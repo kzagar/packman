@@ -79,8 +79,11 @@ _APK_TOOLS_DOWNLOAD_URL = (
 
 def _fetch_latest_apk_tools_version():
     """Query the GitLab releases API for the latest apk-tools stable tag."""
+    req = urllib.request.Request(
+        _APK_TOOLS_RELEASES_API, headers={"User-Agent": "packman"}
+    )
     try:
-        with urllib.request.urlopen(_APK_TOOLS_RELEASES_API, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:
             releases = json.loads(resp.read())
         # Releases are returned newest-first; pick the first non-pre-release tag
         for rel in releases:
@@ -136,16 +139,23 @@ def _auto_install_apk_tool(version_override=None):
     install_path = install_dir / "apk.static"
 
     print(f"  [apk-tools] Downloading apk-tools {version} for {arch}...", flush=True)
-    try:
-        urllib.request.urlretrieve(url, install_path)
-        install_path.chmod(0o755)
-        print(f"  [apk-tools] Installed to {install_path}", flush=True)
-        return str(install_path)
-    except Exception as exc:  # pylint: disable=broad-except
-        print(f"  [apk-tools] Download failed: {exc}", flush=True)
-        if install_path.exists():
-            install_path.unlink()
-        return None
+    req = urllib.request.Request(url, headers={"User-Agent": "packman"})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = resp.read()
+            install_path.write_bytes(data)
+            install_path.chmod(0o755)
+            print(f"  [apk-tools] Installed to {install_path}", flush=True)
+            return str(install_path)
+        except Exception as exc:  # pylint: disable=broad-except
+            if attempt == 2:
+                print(f"  [apk-tools] Download failed: {exc}", flush=True)
+                if install_path.exists():
+                    install_path.unlink()
+                return None
+            time.sleep(1)
+    return None
 
 
 def _find_apk_tool_sdk(sdk_path=None):
