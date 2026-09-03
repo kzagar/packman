@@ -570,6 +570,13 @@ def _download_cached(url, cache_path, force=False, label=None):
 # ---------------------------------------------------------------------------
 
 
+def fetch_release_tag(url, version_req="latest", force=False):
+    """Fetches the release tag for a given releases URL without downloading assets."""
+    platform, host, namespace, project = _parse_releases_url(url)
+    info = _fetch_release(platform, host, namespace, project, version_req, force=force)
+    return info["tag_name"].lstrip("v")
+
+
 def fetch_github_binary(release_cfg, pkg_arch=None, force=False):
     """Download files from a GitHub or GitLab release entry.
 
