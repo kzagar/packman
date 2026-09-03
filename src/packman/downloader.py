@@ -144,6 +144,14 @@ def _http_get(api_url, headers=None, cached_etag=None):
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:
             h["Authorization"] = f"Bearer {token}"
+    elif "gitlab.alpinelinux.org" in api_url:
+        token = os.environ.get("ALPINE_GITLAB_PAT") or os.environ.get("GITLAB_TOKEN")
+        if token:
+            h["PRIVATE-TOKEN"] = token
+    elif "gitlab" in api_url:
+        token = os.environ.get("GITLAB_TOKEN") or os.environ.get("ALPINE_GITLAB_PAT")
+        if token:
+            h["PRIVATE-TOKEN"] = token
     if cached_etag:
         h["If-None-Match"] = cached_etag
     req = urllib.request.Request(api_url, headers=h)
@@ -427,7 +435,20 @@ def _find_cert_asset(assets, asset_name):
 
 
 def _download(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "packman"})
+    headers = {"User-Agent": "packman"}
+    if "api.github.com" in url or "github.com" in url:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    elif "gitlab.alpinelinux.org" in url:
+        token = os.environ.get("ALPINE_GITLAB_PAT") or os.environ.get("GITLAB_TOKEN")
+        if token:
+            headers["PRIVATE-TOKEN"] = token
+    elif "gitlab" in url:
+        token = os.environ.get("GITLAB_TOKEN") or os.environ.get("ALPINE_GITLAB_PAT")
+        if token:
+            headers["PRIVATE-TOKEN"] = token
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
             return resp.read()

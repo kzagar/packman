@@ -15,7 +15,7 @@ import tomllib
 from . import __version__ as packman_version
 from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
-from .downloader import fetch_apk_package, fetch_github_binary
+from .downloader import fetch_apk_package, fetch_github_binary, fetch_release_tag
 from .utils import get_project_version, to_unix
 
 # Mapping from packman/OpenWrt architecture names to Rust target triples.
@@ -203,6 +203,30 @@ def _resolve_github_releases(pkg_cfg, pkg_arch=None, force=False):
             resolved_version = tag.lstrip("v")
 
     return extra_files, resolved_version
+
+
+def _resolve_explicit_version(pkg_cfg, target_arch, version, force=False):
+    """Resolves explicit package version, handling 'latest' and build suffixes."""
+    explicit_version = pkg_cfg.get("version")
+    if explicit_version == "latest":
+        _, explicit_version = _resolve_github_releases(
+            pkg_cfg, pkg_arch=target_arch, force=force
+        )
+        if not explicit_version:
+            upstream_url = pkg_cfg.get("upstream_url") or pkg_cfg.get("releases_url")
+            if upstream_url:
+                try:
+                    explicit_version = fetch_release_tag(
+                        upstream_url, version_req="latest", force=force
+                    )
+                except Exception as e:  # pylint: disable=broad-except
+                    print(
+                        f"    [warning] Failed to resolve latest version "
+                        f"from {upstream_url}: {e}"
+                    )
+    if explicit_version and "+" in version:
+        explicit_version = f"{explicit_version}+{version.split('+', 1)[1]}"
+    return explicit_version
 
 
 def _resolve_apk_sources(pkg_cfg, force=False):
@@ -596,13 +620,9 @@ def _build_pkg(pkg_cfg, base_dir, context):
         # the project version, but keeps the rolling build suffix (+TIMESTAMP) so
         # each rebuild still yields a fresh package revision (-rTIMESTAMP in APK).
         # Precedence: github release tag > explicit per-package version > project.
-        explicit_version = pkg_cfg.get("version")
-        if explicit_version == "latest":
-            _, explicit_version = _resolve_github_releases(
-                pkg_cfg, pkg_arch=target_arch, force=args.force
-            )
-        if explicit_version and "+" in version:
-            explicit_version = f"{explicit_version}+{version.split('+', 1)[1]}"
+        explicit_version = _resolve_explicit_version(
+            pkg_cfg, target_arch, version, force=args.force
+        )
         arch_version = github_version or explicit_version or version
 
         common_metadata = {

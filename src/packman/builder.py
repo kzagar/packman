@@ -79,9 +79,11 @@ _APK_TOOLS_DOWNLOAD_URL = (
 
 def _fetch_latest_apk_tools_version():
     """Query the GitLab releases API for the latest apk-tools stable tag."""
-    req = urllib.request.Request(
-        _APK_TOOLS_RELEASES_API, headers={"User-Agent": "packman"}
-    )
+    headers = {"User-Agent": "packman"}
+    token = os.environ.get("ALPINE_GITLAB_PAT") or os.environ.get("GITLAB_TOKEN")
+    if token:
+        headers["PRIVATE-TOKEN"] = token
+    req = urllib.request.Request(_APK_TOOLS_RELEASES_API, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             releases = json.loads(resp.read())
@@ -139,7 +141,11 @@ def _auto_install_apk_tool(version_override=None):
     install_path = install_dir / "apk.static"
 
     print(f"  [apk-tools] Downloading apk-tools {version} for {arch}...", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "packman"})
+    headers = {"User-Agent": "packman"}
+    token = os.environ.get("ALPINE_GITLAB_PAT") or os.environ.get("GITLAB_TOKEN")
+    if token:
+        headers["PRIVATE-TOKEN"] = token
+    req = urllib.request.Request(url, headers=headers)
     for attempt in range(3):
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
