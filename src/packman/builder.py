@@ -87,10 +87,10 @@ def _fetch_latest_apk_tools_version():
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             releases = json.loads(resp.read())
-        # Releases are returned newest-first; pick the first non-pre-release tag
+        # Filter for v3+ stable releases since apk-tools v2 lacks mkpkg/mkndx
         for rel in releases:
             tag = rel.get("tag_name", "")
-            if tag.startswith("v") and not any(
+            if tag.startswith("v3.") and not any(
                 x in tag for x in ("alpha", "beta", "rc")
             ):
                 return tag
