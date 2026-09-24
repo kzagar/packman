@@ -68,6 +68,9 @@ def create_tar_from_buffer(
         """Checks if a path should have executable permissions."""
         return (
             path.startswith("usr/bin/")
+            or path.startswith("usr/sbin/")
+            or path.startswith("bin/")
+            or path.startswith("sbin/")
             or path.startswith("etc/init.d/")
             or path.startswith("etc/uci-defaults/")
             or path

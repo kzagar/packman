@@ -734,6 +734,9 @@ class ApkPackager(BasePackager):
                     # Set permissions (755 for executables/scripts, 644 for others)
                     is_executable = (
                         rel_path.startswith("usr/bin/")
+                        or rel_path.startswith("usr/sbin/")
+                        or rel_path.startswith("bin/")
+                        or rel_path.startswith("sbin/")
                         or rel_path.startswith("etc/init.d/")
                         or rel_path.startswith("etc/uci-defaults/")
                         or rel_path.endswith(".sh")

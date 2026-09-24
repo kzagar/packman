@@ -1,0 +1,9 @@
+[hosts.router]
+addr = "repo.example.com"
+port = 2222
+user = "root"
+type = "apk"
+
+[package.packman]
+hosts = ["router"]
+script = "(cp /tmp/packman_*.apk /www/repo/apk/noarch/ && repo-indexer /www/repo/apk/noarch) || true; (cp /tmp/packman_*.deb /www/repo/apt/ && repo-indexer /www/repo/apt) || true"

@@ -118,6 +118,15 @@ def _parse_releases_url(url):
     url = re.sub(r"/-/releases$", "", url)
     url = re.sub(r"/releases$", "", url)
 
+    if "pkgs.tailscale.com" in url:
+        cleaned = (
+            re.sub(r"^https?://", "", url).removeprefix("pkgs.tailscale.com").strip("/")
+        )
+        track = cleaned.split("/")[0] if cleaned else "stable"
+        if not track or track.startswith("?"):
+            track = "stable"
+        return "tailscale", "pkgs.tailscale.com", track, "tailscale"
+
     if url.startswith("https://github.com/"):
         parts = url.removeprefix("https://github.com/").split("/")
         return "github", "github.com", parts[0], parts[1]
@@ -290,6 +299,9 @@ def _fetch_github_release(owner, repo, version, force=False):
                 except (OSError, json.JSONDecodeError):
                     pass
             data = _normalize_github_release(body)
+            if not data.get("assets") and owner == "tailscale" and repo == "tailscale":
+                ts_data = _fetch_tailscale_release("stable", version, force=force)
+                data["assets"] = ts_data["assets"]
             _save_cached_release(cache_file, data, etag)
             return data
         except urllib.error.HTTPError as exc:
@@ -301,6 +313,90 @@ def _fetch_github_release(owner, repo, version, force=False):
                 )
             raise
     raise ValueError(f"Release {version!r} not found for {owner}/{repo}")
+
+
+def _normalize_tailscale_manifest(manifest, track="stable"):
+    version = manifest.get("TarballsVersion") or manifest.get("Version", "")
+    tag = (
+        f"v{version}"
+        if version and not version.startswith("v")
+        else (version or "latest")
+    )
+    assets = [
+        {
+            "name": filename,
+            "browser_download_url": f"https://pkgs.tailscale.com/{track}/{filename}",
+        }
+        for filename in manifest.get("Tarballs", {}).values()
+    ]
+    return {"tag_name": tag, "assets": assets}
+
+
+def _fetch_tailscale_release(track, version, force=False):
+    is_latest = version == "latest"
+    cache_file = (
+        _RELEASES_CACHE_DIR
+        / "tailscale"
+        / "pkgs.tailscale.com"
+        / track
+        / f"{version}.json"
+    )
+
+    cached_data, cached_etag = _load_cached_release(cache_file, is_latest, force)
+    if cached_data is not None:
+        return cached_data
+
+    url = f"https://pkgs.tailscale.com/{track}/?mode=json"
+    try:
+        body, etag, not_modified = _http_get(url, cached_etag=cached_etag)
+        if not_modified and cache_file.exists():
+            try:
+                cache_file.touch()
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    return json.load(f).get("data")
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        manifest_version = body.get("TarballsVersion") or body.get("Version", "")
+        req_clean = version.lstrip("v")
+        if is_latest or req_clean == manifest_version:
+            data = _normalize_tailscale_manifest(body, track=track)
+        else:
+            tag = f"v{req_clean}"
+            assets = [
+                {
+                    "name": f"tailscale_{req_clean}_{arch}.tgz",
+                    "browser_download_url": (
+                        f"https://pkgs.tailscale.com/{track}/tailscale_{req_clean}_{arch}.tgz"
+                    ),
+                }
+                for arch in (
+                    "386",
+                    "amd64",
+                    "arm",
+                    "arm64",
+                    "geode",
+                    "mips",
+                    "mips64",
+                    "mips64le",
+                    "mipsle",
+                    "riscv64",
+                )
+            ]
+            data = {"tag_name": tag, "assets": assets}
+
+        _save_cached_release(cache_file, data, etag)
+        return data
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 429):
+            return _read_fallback_cache(
+                cache_file,
+                exc,
+                host="pkgs.tailscale.com",
+                namespace=track,
+                project="tailscale",
+            )
+        raise
 
 
 def _fetch_gitlab_release(host, namespace, project, version, force=False):
@@ -360,6 +456,8 @@ def _fetch_gitlab_release(host, namespace, project, version, force=False):
 def _fetch_release(platform, host, namespace, project, version, force=False):
     if platform == "github":
         return _fetch_github_release(namespace, project, version, force=force)
+    if platform == "tailscale":
+        return _fetch_tailscale_release(namespace, version, force=force)
     return _fetch_gitlab_release(host, namespace, project, version, force=force)
 
 
@@ -730,3 +828,164 @@ def fetch_apk_package(apk_source_cfg, force=False):
     raise ValueError(
         "apk_source requires either 'files' dict or 'extract'+'install' keys"
     )
+
+
+def fetch_source_build(source_cfg, pkg_arch=None, force=False):
+    # pylint: disable=too-many-locals,too-many-branches,too-many-statements
+    """Clone a git repository, execute build command, and extract output files.
+
+    source_cfg keys:
+      url        - Git repository URL (GitHub/GitLab/generic git)
+      version    - (optional) tag/commit/branch or 'latest' (default: 'latest')
+      build      - shell build command(s) to execute in repository root
+      files      - dict {output_file_or_relative_path: install_path}
+      extract    - (optional) single binary to extract (requires 'install')
+      install    - (optional) destination path when using 'extract'
+      arch       - (optional) explicit architecture string
+
+    Placeholders supported in 'build' and 'files':
+      {arch}     - package architecture
+      {go_arch}  - Go architecture (e.g. arm64, amd64, arm, 386)
+      {goarch}   - alias for {go_arch}
+      {version}  - tag without 'v' prefix
+      {tag}      - full tag name
+      {output_dir} - absolute path to temporary staging output directory
+
+    Returns (files_dict, resolved_tag) where files_dict is
+    {stripped_install_path: bytes}.
+    """
+    url = source_cfg["url"]
+    _, host, namespace, project = _parse_releases_url(url)
+    version_req = source_cfg.get("version", "latest")
+
+    if version_req == "latest":
+        try:
+            tag_no_v = fetch_release_tag(url, version_req="latest", force=force)
+            tag = f"v{tag_no_v}"
+        except Exception:  # pylint: disable=broad-except
+            tag = "latest"
+    else:
+        tag = version_req
+
+    version_no_v = tag.lstrip("v")
+    arch = _resolve_arch(pkg_arch, source_cfg)
+    go_arch = _ARCH_MAP_GO.get(pkg_arch, pkg_arch) if pkg_arch else (arch or "amd64")
+
+    build_cache_dir = (
+        _CACHE_DIR.parent
+        / "build_cache"
+        / host
+        / namespace
+        / project
+        / tag
+        / (arch or "all")
+    )
+    if not force and build_cache_dir.exists():
+        files_cfg = source_cfg.get("files")
+        if files_cfg:
+            cached_files = {}
+            all_found = True
+            for _, dst in files_cfg.items():
+                cache_file = build_cache_dir / dst.lstrip("/")
+                if cache_file.exists():
+                    cached_files[dst.lstrip("/")] = cache_file.read_bytes()
+                else:
+                    all_found = False
+                    break
+            if all_found:
+                print(f"    Using cached source build ({tag}, {arch or 'all'})")
+                return cached_files, tag
+        elif "extract" in source_cfg and "install" in source_cfg:
+            cache_file = build_cache_dir / source_cfg["install"].lstrip("/")
+            if cache_file.exists():
+                print(f"    Using cached source build ({tag}, {arch or 'all'})")
+                return {source_cfg["install"].lstrip("/"): cache_file.read_bytes()}, tag
+
+    repo_dir = _CACHE_DIR.parent / "sources" / host / namespace / project
+    repo_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    if not (repo_dir / ".git").exists():
+        print(f"    Cloning source repository {url}...")
+        subprocess.run(
+            ["git", "clone", "--depth", "1", url, str(repo_dir)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    else:
+        subprocess.run(
+            ["git", "fetch", "--tags"],
+            cwd=repo_dir,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    if tag != "latest":
+        subprocess.run(
+            ["git", "checkout", tag],
+            cwd=repo_dir,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    with tempfile.TemporaryDirectory() as tmp_out:
+        output_dir_path = Path(tmp_out)
+        raw_cmd = source_cfg.get("build") or source_cfg.get("command", "")
+        if isinstance(raw_cmd, list):
+            raw_cmd = " && \\\n".join(raw_cmd)
+        build_cmd = (
+            raw_cmd.replace("{version}", version_no_v)
+            .replace("{tag}", tag)
+            .replace("{arch}", arch or "")
+            .replace("{go_arch}", go_arch or "")
+            .replace("{goarch}", go_arch or "")
+            .replace("{output_dir}", str(output_dir_path))
+        )
+
+        print(f"    [source-build] {build_cmd}")
+        res = subprocess.run(build_cmd, shell=True, cwd=repo_dir, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"Source build failed (exit {res.returncode}): {build_cmd}"
+            )
+
+        files_dict = {}
+        files_cfg = source_cfg.get("files")
+        if files_cfg:
+            for src, dst in files_cfg.items():
+                expanded_src = (
+                    src.replace("{output_dir}", str(output_dir_path))
+                    .replace("{version}", version_no_v)
+                    .replace("{tag}", tag)
+                    .replace("{arch}", arch or "")
+                )
+                file_path = output_dir_path / expanded_src
+                if not file_path.exists():
+                    file_path = repo_dir / expanded_src
+                if not file_path.exists():
+                    raise FileNotFoundError(
+                        f"Built file {expanded_src} not found in {output_dir_path} or {repo_dir}"
+                    )
+                files_dict[dst.lstrip("/")] = file_path.read_bytes()
+        elif "extract" in source_cfg and "install" in source_cfg:
+            src = source_cfg["extract"]
+            dst = source_cfg["install"].lstrip("/")
+            file_path = output_dir_path / src
+            if not file_path.exists():
+                file_path = repo_dir / src
+            if not file_path.exists():
+                raise FileNotFoundError(
+                    f"Built file {src} not found in {output_dir_path} or {repo_dir}"
+                )
+            files_dict[dst] = file_path.read_bytes()
+
+        # Save to build cache
+        build_cache_dir.mkdir(parents=True, exist_ok=True)
+        for rel_dst, content in files_dict.items():
+            cache_file = build_cache_dir / rel_dst
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_bytes(content)
+
+        return files_dict, tag

@@ -15,7 +15,12 @@ import tomllib
 from . import __version__ as packman_version
 from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
 from .deployer import Deployer
-from .downloader import fetch_apk_package, fetch_github_binary, fetch_release_tag
+from .downloader import (
+    fetch_apk_package,
+    fetch_github_binary,
+    fetch_release_tag,
+    fetch_source_build,
+)
 from .utils import get_project_version, to_unix
 
 # Mapping from packman/OpenWrt architecture names to Rust target triples.
@@ -182,6 +187,29 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type, version=None):
     return data_files, scripts, conffiles, sysupgrade
 
 
+def _resolve_source_builds(pkg_cfg, pkg_arch=None, force=False):
+    """Builds binaries from source / git_source entries.
+
+    Returns (extra_data_files, resolved_version) where resolved_version is the
+    release tag (v-stripped) of the first entry, or None if no entries.
+    """
+    source_cfgs = pkg_cfg.get("source") or pkg_cfg.get("git_source")
+    if not source_cfgs:
+        return {}, None
+    if isinstance(source_cfgs, dict):
+        source_cfgs = [source_cfgs]
+
+    extra_files = {}
+    resolved_version = None
+    for cfg in source_cfgs:
+        files_dict, tag = fetch_source_build(cfg, pkg_arch=pkg_arch, force=force)
+        extra_files.update(files_dict)
+        if resolved_version is None:
+            resolved_version = tag.lstrip("v")
+
+    return extra_files, resolved_version
+
+
 def _resolve_github_releases(pkg_cfg, pkg_arch=None, force=False):
     """Downloads binaries from github_release entries.
 
@@ -209,9 +237,13 @@ def _resolve_explicit_version(pkg_cfg, target_arch, version, force=False):
     """Resolves explicit package version, handling 'latest' and build suffixes."""
     explicit_version = pkg_cfg.get("version")
     if explicit_version == "latest":
-        _, explicit_version = _resolve_github_releases(
+        _, explicit_version = _resolve_source_builds(
             pkg_cfg, pkg_arch=target_arch, force=force
         )
+        if not explicit_version:
+            _, explicit_version = _resolve_github_releases(
+                pkg_cfg, pkg_arch=target_arch, force=force
+            )
         if not explicit_version:
             upstream_url = pkg_cfg.get("upstream_url") or pkg_cfg.get("releases_url")
             if upstream_url:
@@ -444,18 +476,24 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
     # 2. Download and extract pip dependencies
     pip_files = _download_and_extract_pip_deps(pkg_cfg, p_type, target_arch, context)
 
-    # 3. Resolve github release files
+    # 3. Resolve source build files
+    source_files, _ = _resolve_source_builds(
+        pkg_cfg, pkg_arch=target_arch, force=args.force
+    )
+
+    # 3b. Resolve github release files
     github_files, _ = _resolve_github_releases(
         pkg_cfg, pkg_arch=target_arch, force=args.force
     )
 
-    # 3b. Resolve apk_source files (cached APK package downloads)
+    # 3c. Resolve apk_source files (cached APK package downloads)
     apk_source_files = _resolve_apk_sources(pkg_cfg, force=args.force)
 
     # 4. Prepare payload
     data_files, scripts, conffiles, sysupgrade = _prepare_payload(
         base_dir, pkg_cfg, p_type, version=arch_version
     )
+    data_files.update(source_files)
     data_files.update(github_files)
     data_files.update(apk_source_files)
     data_files.update(pip_files)
@@ -612,6 +650,10 @@ def _build_pkg(pkg_cfg, base_dir, context):
                     _run_rust_build(rust_triple, base_dir)
                     already_built.add(rust_triple)
 
+        # Resolve source build version/files for this architecture
+        _, source_version = _resolve_source_builds(
+            pkg_cfg, pkg_arch=target_arch, force=args.force
+        )
         # Resolve github release version/files for this architecture
         _, github_version = _resolve_github_releases(
             pkg_cfg, pkg_arch=target_arch, force=args.force
@@ -619,11 +661,11 @@ def _build_pkg(pkg_cfg, base_dir, context):
         # Per-package explicit version (e.g. the upstream app version) overrides
         # the project version, but keeps the rolling build suffix (+TIMESTAMP) so
         # each rebuild still yields a fresh package revision (-rTIMESTAMP in APK).
-        # Precedence: github release tag > explicit per-package version > project.
+        # Precedence: source / github release tag > explicit per-package version > project.
         explicit_version = _resolve_explicit_version(
             pkg_cfg, target_arch, version, force=args.force
         )
-        arch_version = github_version or explicit_version or version
+        arch_version = source_version or github_version or explicit_version or version
 
         common_metadata = {
             "Package": pkg_cfg.get("name"),
