@@ -32,6 +32,8 @@ def to_unix(content):
     if isinstance(content, str):
         return content.replace("\r\n", "\n")
     if isinstance(content, bytes):
+        if b"\x00" in content[:1024]:
+            return content
         return content.replace(b"\r\n", b"\n")
     return content
 

@@ -314,7 +314,7 @@ def _copy_payload_file(content, target):
                 shutil.copy2(content, target)
     elif isinstance(content, bytes):
         with open(target, "wb") as f:
-            f.write(to_unix(content))
+            f.write(content)
     else:
         with open(target, "wb") as f:
             f.write(to_unix(str(content)).encode("utf-8"))
