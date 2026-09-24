@@ -234,6 +234,35 @@ asset = "tool_{version}_linux_{arch}.tar.gz"
 
 Keys are matched against archive members by exact path, basename, or path suffix (e.g. `"bin/tool"` matches `tool-v2/bin/tool`).
 
+## Compiling from Source
+
+Packages can be compiled directly from a Git repository or source checkout. Add a `source` (or `git_source`) table to `[[tool.packman.package]]`:
+
+```toml
+[[tool.packman.package]]
+name = "tailscale"
+description = "Tailscale client and daemon"
+types = ["apk"]
+architectures = ["arm64"]
+
+[tool.packman.package.source]
+url = "https://github.com/tailscale/tailscale"
+# version = "v1.102.4"     # optional: tag/commit/branch; omit or use "latest" for latest release
+build = "CGO_ENABLED=0 GOOS=linux GOARCH={go_arch} GOARM64=v8.0 go build -trimpath -ldflags='-s -w -buildid= -X tailscale.com/version.longStamp={version} -X tailscale.com/version.shortStamp={version}' -o {output_dir}/tailscale ./cmd/tailscale && CGO_ENABLED=0 GOOS=linux GOARCH={go_arch} GOARM64=v8.0 go build -trimpath -ldflags='-s -w -buildid= -X tailscale.com/version.longStamp={version} -X tailscale.com/version.shortStamp={version}' -o {output_dir}/tailscaled ./cmd/tailscaled"
+files = { "tailscale" = "/usr/sbin/tailscale", "tailscaled" = "/usr/sbin/tailscaled" }
+```
+
+### Build Command Placeholders
+
+| Placeholder | Replaced with |
+|---|---|
+| `{arch}` | Target package architecture |
+| `{go_arch}` / `{goarch}` | Go architecture (e.g. `arm64`, `amd64`, `arm`, `386`) |
+| `{version}` | Version tag without `v` prefix |
+| `{tag}` | Full version tag (e.g. `v1.102.4`) |
+| `{output_dir}` | Staging directory path for build artifacts |
+
+
 ### GitLab releases
 
 GitLab release pages are supported with the same config:
