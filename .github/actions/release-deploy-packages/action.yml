@@ -22,6 +22,10 @@ inputs:
   ssh_private_key:
     description: 'SSH private key for authentication'
     required: true
+  ssh_known_hosts:
+    description: 'Known host keys for the remote SSH host'
+    required: false
+    default: ''
   create_release:
     description: 'Whether to create a GitHub Release when triggered by a tag'
     required: false
@@ -55,3 +59,4 @@ runs:
         deploy_user: ${{ inputs.deploy_user }}
         deploy_prefix: ${{ inputs.deploy_prefix }}
         ssh_private_key: ${{ inputs.ssh_private_key }}
+        ssh_known_hosts: ${{ inputs.ssh_known_hosts }}

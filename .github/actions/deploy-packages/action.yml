@@ -19,6 +19,10 @@ inputs:
   ssh_private_key:
     description: 'SSH private key for authentication'
     required: true
+  ssh_known_hosts:
+    description: 'Known host keys for the remote SSH host'
+    required: false
+    default: ''
 
 runs:
   using: "composite"
@@ -27,10 +31,11 @@ runs:
       uses: shimataro/ssh-key-action@v2
       with:
         key: ${{ inputs.ssh_private_key }}
-        known_hosts: "ignored"
+        known_hosts: ${{ inputs.ssh_known_hosts != '' && inputs.ssh_known_hosts || 'ignored' }}
         if_key_exists: fail
 
-    - name: Add known host
+    - name: Add known host (dynamic fallback if ssh_known_hosts not provided)
+      if: inputs.ssh_known_hosts == ''
       shell: bash
       run: |
         mkdir -p ~/.ssh
@@ -48,7 +53,7 @@ runs:
         APKS=(build/*.apk *.apk)
         shopt -u nullglob
 
-        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p $PREFIX/apt $PREFIX/opkg $PREFIX/apk/noarch"
+        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p '$PREFIX/apt' '$PREFIX/opkg' '$PREFIX/apk/noarch'"
 
         if [ ${#DEBS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${DEBS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apt/"
@@ -60,14 +65,8 @@ runs:
 
         if [ ${#IPKS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${IPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/opkg/"
-          IPK_BASENAMES=()
-          for ipk in "${IPKS[@]}"; do
-            IPK_BASENAMES+=("$(basename "$ipk")")
-          done
-          REMOTE_IPKS=$(printf " $PREFIX/opkg/%s" "${IPK_BASENAMES[@]}")
-          ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "opkg install --force-reinstall $REMOTE_IPKS && repo-indexer $PREFIX"
-        else
-          ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer $PREFIX"
         fi
+
+        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer '$PREFIX'"
 
 
