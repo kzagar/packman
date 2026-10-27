@@ -794,9 +794,9 @@ def main():
     base_parser.add_argument(
         "--apk-builder",
         choices=["apk-tools", "sdk", "python"],
-        default="apk-tools",
+        default=os.environ.get("PACKMAN_APK_BUILDER", "apk-tools"),
         help=(
-            "APK build method (default: apk-tools). "
+            "APK build method (default: apk-tools or PACKMAN_APK_BUILDER env var). "
             "'apk-tools' uses bundled apk-tools static binary or any apk-tools in the environment; "
             "'sdk' restricts lookup to the OpenWrt SDK specified via --openwrt-sdk or OPENWRT_SDK; "
             "'python' uses the built-in pure-Python fallback (produces legacy APK v2 format)"
