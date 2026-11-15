@@ -69,6 +69,7 @@ def _find_apk_tool_apktools(apk_tools_version=None):
     return _auto_install_apk_tool(version_override=apk_tools_version)
 
 
+_APK_TOOLS_MIRROR_API = "https://api.github.com/repos/kzagar/apk-static-mirror/releases"
 _APK_TOOLS_RELEASES_API = "https://gitlab.alpinelinux.org/api/v4/projects/5/releases"
 _APK_TOOLS_FALLBACK_VERSION = "v3.0.6"
 _APK_TOOLS_DOWNLOAD_URL = (
@@ -116,29 +117,74 @@ def _apk_tools_install_dir():
     return Path(xdg) / "packman"
 
 
+def _download_from_github_mirror(arch, version_override=None):
+    """Try downloading apk.static from the GitHub mirror release.
+
+    Returns (version, data) on success, or None on failure.
+    """
+    headers = {"User-Agent": "packman", "Accept": "application/vnd.github+json"}
+    token = os.environ.get("GH_PAT") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    api_url = (
+        f"{_APK_TOOLS_MIRROR_API}/tags/{version_override}"
+        if version_override
+        else f"{_APK_TOOLS_MIRROR_API}/latest"
+    )
+    try:
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            release = json.loads(resp.read())
+        tag = release.get("tag_name", version_override or "latest")
+        assets = {a["name"]: a["url"] for a in release.get("assets", [])}
+        asset_url = assets.get(f"apk.static-{arch}") or (
+            assets.get("apk.static") if arch == "x86_64" else None
+        )
+        if not asset_url:
+            return None
+        dl_headers = {**headers, "Accept": "application/octet-stream"}
+        dl_req = urllib.request.Request(asset_url, headers=dl_headers)
+        with urllib.request.urlopen(dl_req, timeout=60) as resp:
+            return tag, resp.read()
+    except Exception:  # pylint: disable=broad-except
+        return None
+
+
 def _auto_install_apk_tool(version_override=None):
     """Download apk.static for the host architecture and install it to the user data dir.
 
     version_override: explicit version tag (e.g. 'v3.0.6'); if None, fetches latest.
     Returns the path to the installed binary, or None on failure.
     """
-    machine = platform.machine().lower()
-    arch = _APK_TOOLS_ARCH_MAP.get(machine)
+    arch = _APK_TOOLS_ARCH_MAP.get(platform.machine().lower())
     if not arch:
-        print(f"  [apk-tools] Unsupported host architecture: {machine}", flush=True)
+        print(
+            f"  [apk-tools] Unsupported host architecture: {platform.machine()}",
+            flush=True,
+        )
         return None
 
+    install_path = _apk_tools_install_dir() / "apk.static"
+    install_path.parent.mkdir(parents=True, exist_ok=True)
+
+    effective_version = version_override or os.environ.get("PACKMAN_APK_TOOLS_VERSION")
+    if mirror_result := _download_from_github_mirror(arch, effective_version):
+        tag, data = mirror_result
+        install_path.write_bytes(data)
+        install_path.chmod(0o755)
+        print(
+            f"  [apk-tools] Installed {tag} ({arch}) from GitHub mirror to {install_path}",
+            flush=True,
+        )
+        return str(install_path)
+
     version = (
-        version_override
-        or os.environ.get("PACKMAN_APK_TOOLS_VERSION")
+        effective_version
         or _fetch_latest_apk_tools_version()
         or _APK_TOOLS_FALLBACK_VERSION
     )
     url = _APK_TOOLS_DOWNLOAD_URL.format(version=version, arch=arch)
-
-    install_dir = _apk_tools_install_dir()
-    install_dir.mkdir(parents=True, exist_ok=True)
-    install_path = install_dir / "apk.static"
 
     print(f"  [apk-tools] Downloading apk-tools {version} for {arch}...", flush=True)
     headers = {"User-Agent": "packman"}
