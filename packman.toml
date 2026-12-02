@@ -1,5 +1,5 @@
 [hosts.router]
-addr = "repo.example.com"
+addr = "router.example.com"
 port = 2222
 user = "root"
 type = "apk"

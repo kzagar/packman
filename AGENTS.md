@@ -25,7 +25,7 @@ Refer to [README.md](README.md) for the exact commands and environment setup.
 
 ## APT Repository Configuration (Ubuntu/Debian)
 
-Packages built with packman are hosted at `https://repo.example.com/repo/apt` (aliased as `repo.example.com`).
+Packages built with packman are hosted at `https://repo.example.com/repo/apt`.
 
 ### Importing the Repository Signing Key
 
@@ -72,5 +72,3 @@ Then update:
 ```bash
 sudo apt update
 ```
-
-**Note:** `repo.example.com` and `repo.example.com` are the same host; use the HTTPS URL for security.
