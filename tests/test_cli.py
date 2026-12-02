@@ -215,14 +215,40 @@ def test_detect_rust_triple_unknown_arch():
     assert _detect_rust_triple(pkg_cfg, "noarch") is None
 
 
-def test_run_rust_build_uses_cross_when_available(tmp_path):
-    """Uses 'cross' when it is on PATH."""
+def test_run_rust_build_uses_zigbuild_when_available(tmp_path):
+    """Uses 'cargo zigbuild' when 'cargo-zigbuild' is on PATH."""
     cargo_toml = tmp_path / "Cargo.toml"
     cargo_toml.write_text(
         '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n'
     )
 
-    with mock.patch("shutil.which", return_value="/usr/bin/cross"):
+    with mock.patch(
+        "shutil.which",
+        side_effect=lambda name: (
+            "/usr/bin/cargo-zigbuild" if name == "cargo-zigbuild" else None
+        ),
+    ):
+        with mock.patch(
+            "subprocess.run", return_value=mock.Mock(returncode=0)
+        ) as mock_run:
+            _run_rust_build("aarch64-unknown-linux-musl", tmp_path)
+            cmd = mock_run.call_args[0][0]
+            assert cmd[:2] == ["cargo", "zigbuild"]
+            assert "--target" in cmd
+            assert "aarch64-unknown-linux-musl" in cmd
+
+
+def test_run_rust_build_uses_cross_when_available(tmp_path):
+    """Uses 'cross' when it is on PATH and 'cargo-zigbuild' is absent."""
+    cargo_toml = tmp_path / "Cargo.toml"
+    cargo_toml.write_text(
+        '[package]\nname = "x"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+
+    with mock.patch(
+        "shutil.which",
+        side_effect=lambda name: "/usr/bin/cross" if name == "cross" else None,
+    ):
         with mock.patch(
             "subprocess.run", return_value=mock.Mock(returncode=0)
         ) as mock_run:

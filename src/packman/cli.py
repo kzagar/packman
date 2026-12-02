@@ -608,19 +608,23 @@ def _detect_rust_triple(pkg_cfg, target_arch, base_dir=None):
 
 
 def _run_rust_build(triple, base_dir):
-    """Runs ``cross build`` (or ``cargo build``) for *triple* inside *base_dir*.
+    """Runs ``cargo zigbuild``, ``cross build``, or ``cargo build`` for *triple* inside *base_dir*.
 
-    Uses ``cross`` when available for transparent cross-compilation (Docker-
-    backed); falls back to plain ``cargo`` for native / host builds.
+    Prefers ``cargo-zigbuild`` when available for fast, Docker-free
+    cross-compilation; falls back to ``cross`` (Docker-backed) and finally
+    plain ``cargo`` for native / host builds.
     Raises ``RuntimeError`` on build failure.
     """
     cargo_toml = base_dir / "Cargo.toml"
     if not cargo_toml.exists():
         raise RuntimeError(f"Cargo.toml not found in {base_dir}; cannot run Rust build")
 
-    use_cross = shutil.which("cross") is not None
-    tool = "cross" if use_cross else "cargo"
-    cmd = [tool, "build", "--release", "--target", triple]
+    if shutil.which("cargo-zigbuild") is not None:
+        cmd = ["cargo", "zigbuild", "--release", "--target", triple]
+    elif shutil.which("cross") is not None:
+        cmd = ["cross", "build", "--release", "--target", triple]
+    else:
+        cmd = ["cargo", "build", "--release", "--target", triple]
     print(f"  [rust] {' '.join(cmd)}", flush=True)
     result = subprocess.run(cmd, cwd=base_dir, check=False)
     if result.returncode != 0:
