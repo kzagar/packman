@@ -915,3 +915,82 @@ class ApkPackager(BasePackager):
             f.write(data_tgz)
 
         return str(fallback_output_path), True
+
+
+class SpkPackager(BasePackager):
+    """Builds Synology DSM (.spk) packages."""
+
+    def _spk_version(self):
+        """Format version for Synology INFO (MAJOR.MINOR.MICRO-BUILD, no '+')."""
+        if "+" in self.version:
+            base, build = self.version.split("+", 1)
+            return f"{base}-{build.replace('.', '')}"
+        return self.version
+
+    def _build_info(self, pkg_name, arch, os_min_ver):
+        """Build the Synology INFO metadata file."""
+        info_lines = [
+            f'package="{pkg_name}"',
+            f'version="{self._spk_version()}"',
+            f'description="{self.metadata.get("Description", "")}"',
+            f'arch="{arch}"',
+            f'maintainer="{self.metadata.get("Maintainer", "")}"',
+            f'displayname="{self.metadata.get("DisplayName", pkg_name)}"',
+            f'os_min_ver="{os_min_ver}"',
+        ]
+        if "start-stop-status" in self.scripts:
+            info_lines.append('startstop="yes"')
+        if self.metadata.get("Homepage"):
+            info_lines.append(f'distributor_url="{self.metadata["Homepage"]}"')
+        return ("\n".join(info_lines) + "\n").encode("utf-8")
+
+    def build(  # pylint: disable=too-many-locals
+        self,
+        force=False,
+        output_dir=None,
+        os_min_ver="7.0-40000",
+        run_as="package",
+    ):
+        """Build a Synology .spk package."""
+        pkg_name = self.metadata["Package"]
+        arch = self.metadata.get("Architecture", "noarch")
+        out_dir = Path(output_dir) if output_dir else Path("build")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{pkg_name}_{self._spk_version()}_{arch}.spk"
+
+        if out_path.exists() and not force:
+            return str(out_path), False
+
+        # 1. Build package.tgz (unpacked into /var/packages/<pkg>/target/)
+        pkg_files = {k.lstrip("/"): v for k, v in self.data_files.items()}
+        package_tgz = create_tar_from_buffer(
+            pkg_files,
+            mtime=self.timestamp,
+            executable_patterns=self.executable_patterns,
+            version=self.version,
+        )
+
+        # 2. Assemble outer .spk (uncompressed tar)
+        spk_files = {
+            "INFO": self._build_info(pkg_name, arch, os_min_ver),
+            "package.tgz": package_tgz,
+            "conf/privilege": (
+                f'{{"defaults":{{"run-as":"{run_as}"}}}}\n'.encode("utf-8")
+            ),
+        }
+        for s_name, s_content in self.scripts.items():
+            spk_files[f"scripts/{s_name}"] = (
+                s_content.encode("utf-8") if isinstance(s_content, str) else s_content
+            )
+
+        spk_tar = io.BytesIO()
+        with tarfile.open(fileobj=spk_tar, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            for rel_path, content in spk_files.items():
+                ti = tarfile.TarInfo(name=rel_path)
+                ti.size = len(content)
+                ti.mtime = self.timestamp
+                ti.mode = 0o755 if rel_path.startswith("scripts/") else 0o644
+                tf.addfile(ti, io.BytesIO(content))
+
+        out_path.write_bytes(spk_tar.getvalue())
+        return str(out_path), True

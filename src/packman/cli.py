@@ -13,7 +13,7 @@ from pathlib import Path
 import tomllib
 
 from . import __version__ as packman_version
-from .builder import DebPackager, IpkPackager, ApkPackager, PeriodicTask
+from .builder import DebPackager, IpkPackager, ApkPackager, SpkPackager, PeriodicTask
 from .deployer import Deployer
 from .downloader import (
     fetch_apk_package,
@@ -155,7 +155,7 @@ def _prepare_payload(base_dir, pkg_cfg, packager_type, version=None):
         scripts_cfg = {
             k: v
             for k, v in all_scripts.items()
-            if k not in ["deb", "ipk", "opk", "apk"]
+            if k not in ["deb", "ipk", "opk", "apk", "spk"]
         }
 
     scripts = {
@@ -470,6 +470,8 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
             # Concrete OpenWrt arch (e.g. aarch64_cortex-a53): keep it verbatim
             # so packages carrying native binaries get the correct arch label.
             pkg_arch = norm_arch
+    elif p_type == "spk":
+        pkg_arch = target_arch
     else:
         pkg_arch = "noarch" if p_type == "apk" else "all"
 
@@ -556,6 +558,13 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
             sdk_path=getattr(args, "openwrt_sdk", None),
             apk_tool_path=getattr(args, "apk_tool", None),
             apk_tools_version=getattr(args, "apk_tools_version", None),
+        )
+    elif p_type == "spk":
+        path, _ = SpkPackager(metadata=metadata, payload=payload).build(
+            force=args.force,
+            output_dir=args.output_dir,
+            os_min_ver=pkg_cfg.get("spk_os_min_ver", "7.0-40000"),
+            run_as=pkg_cfg.get("spk_run_as", "package"),
         )
     else:
         raise ValueError(f"Unknown package type: {p_type}")
