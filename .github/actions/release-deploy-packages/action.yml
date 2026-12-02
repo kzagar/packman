@@ -47,9 +47,11 @@ runs:
           build/*.deb
           build/*.ipk
           build/*.apk
+          build/*.spk
           *.deb
           *.ipk
           *.apk
+          *.spk
 
     - name: Deploy packages
       uses: kzagar/packman/.github/actions/deploy-packages@main

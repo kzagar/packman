@@ -51,9 +51,10 @@ runs:
         IPKS=(build/*.ipk *.ipk)
         DEBS=(build/*.deb *.deb)
         APKS=(build/*.apk *.apk)
+        SPKS=(build/*.spk *.spk)
         shopt -u nullglob
 
-        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p '$PREFIX/apt' '$PREFIX/opkg' '$PREFIX/apk/noarch'"
+        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p '$PREFIX/apt' '$PREFIX/opkg' '$PREFIX/apk/noarch' '$PREFIX/spk'"
 
         if [ ${#DEBS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${DEBS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apt/"
@@ -65,6 +66,10 @@ runs:
 
         if [ ${#IPKS[@]} -gt 0 ]; then
           scp -O -P ${{ inputs.deploy_port }} "${IPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/opkg/"
+        fi
+
+        if [ ${#SPKS[@]} -gt 0 ]; then
+          scp -O -P ${{ inputs.deploy_port }} "${SPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/spk/"
         fi
 
         ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer '$PREFIX'"
