@@ -1,5 +1,5 @@
 name: 'Deploy and Re-index Packages'
-description: 'Deploys .deb and .ipk packages to a remote server and runs repo-indexer.'
+description: 'Deploys .deb, .apk, .ipk, and .spk packages to a remote server via SFTP.'
 
 inputs:
   deploy_host:
@@ -41,7 +41,7 @@ runs:
         mkdir -p ~/.ssh
         ssh-keyscan -p ${{ inputs.deploy_port }} ${{ inputs.deploy_host }} >> ~/.ssh/known_hosts
 
-    - name: Deploy and Re-index
+    - name: Deploy via SFTP
       shell: bash
       run: |
         PREFIX="${{ inputs.deploy_prefix }}"
@@ -54,24 +54,16 @@ runs:
         SPKS=(build/*.spk *.spk)
         shopt -u nullglob
 
-        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "mkdir -p '$PREFIX/apt' '$PREFIX/opkg' '$PREFIX/apk/noarch' '$PREFIX/spk'"
-
-        if [ ${#DEBS[@]} -gt 0 ]; then
-          scp -O -P ${{ inputs.deploy_port }} "${DEBS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apt/"
-        fi
-
-        if [ ${#APKS[@]} -gt 0 ]; then
-          scp -O -P ${{ inputs.deploy_port }} "${APKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/apk/noarch/"
-        fi
-
-        if [ ${#IPKS[@]} -gt 0 ]; then
-          scp -O -P ${{ inputs.deploy_port }} "${IPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/opkg/"
-        fi
-
-        if [ ${#SPKS[@]} -gt 0 ]; then
-          scp -O -P ${{ inputs.deploy_port }} "${SPKS[@]}" ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}:"$PREFIX/spk/"
-        fi
-
-        ssh -p ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }} "repo-indexer '$PREFIX'"
+        {
+          echo "-mkdir $PREFIX/apt"
+          echo "-mkdir $PREFIX/opkg"
+          echo "-mkdir $PREFIX/apk"
+          echo "-mkdir $PREFIX/apk/noarch"
+          echo "-mkdir $PREFIX/spk"
+          for f in "${DEBS[@]}"; do echo "put \"$f\" \"$PREFIX/apt/\""; done
+          for f in "${APKS[@]}"; do echo "put \"$f\" \"$PREFIX/apk/noarch/\""; done
+          for f in "${IPKS[@]}"; do echo "put \"$f\" \"$PREFIX/opkg/\""; done
+          for f in "${SPKS[@]}"; do echo "put \"$f\" \"$PREFIX/spk/\""; done
+        } | sftp -b - -P ${{ inputs.deploy_port }} ${{ inputs.deploy_user }}@${{ inputs.deploy_host }}
 
 
