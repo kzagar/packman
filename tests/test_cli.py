@@ -334,3 +334,43 @@ dst = "/usr/bin/myapp"
                 with mock.patch("packman.cli._run_rust_build") as mock_build:
                     main()
                     mock_build.assert_not_called()
+
+
+def test_arm_and_armhf_deb_architectures(tmp_path):
+    """Builds distinct _arm.deb (Termux) and _armhf.deb (Debian) packages."""
+    cargo_toml = tmp_path / "Cargo.toml"
+    cargo_toml.write_text(
+        """
+[package]
+name = "myapp"
+version = "0.1.0"
+edition = "2021"
+
+[[tool.packman.package]]
+name = "myapp"
+types = ["deb"]
+architectures = ["arm", "armhf"]
+
+[[tool.packman.package.files]]
+src = "target/armv7-unknown-linux-musleabihf/release/myapp"
+dst = "/usr/bin/myapp"
+""",
+        encoding="utf-8",
+    )
+
+    target_dir = tmp_path / "target" / "armv7-unknown-linux-musleabihf" / "release"
+    target_dir.mkdir(parents=True)
+    (target_dir / "myapp").write_bytes(b"\x7fELF fake armv7 binary")
+
+    with mock.patch("pathlib.Path.cwd", return_value=tmp_path):
+        with mock.patch(
+            "sys.argv",
+            ["packman", "build", "--no-rust-build", "--output-dir", str(tmp_path)],
+        ):
+            with mock.patch("subprocess.check_output", side_effect=FileNotFoundError):
+                main()
+
+    built_names = {p.name for p in tmp_path.glob("*.deb")}
+    assert any(name.endswith("_arm.deb") for name in built_names)
+    assert any(name.endswith("_armhf.deb") for name in built_names)
+    assert not any(name.endswith("_all.deb") for name in built_names)

@@ -73,6 +73,8 @@ def create_tar_from_buffer(
             or path.startswith("usr/sbin/")
             or path.startswith("bin/")
             or path.startswith("sbin/")
+            or path.startswith("data/data/com.termux/files/usr/bin/")
+            or path.startswith("data/data/com.termux/files/usr/sbin/")
             or path.startswith("etc/init.d/")
             or path.startswith("etc/uci-defaults/")
             or path

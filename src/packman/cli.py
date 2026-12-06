@@ -36,7 +36,9 @@ _ARCH_TO_RUST_TRIPLE = {
     "aarch64_cortex-a53": "aarch64-unknown-linux-musl",
     "aarch64_cortex-a72": "aarch64-unknown-linux-musl",
     "aarch64_generic": "aarch64-unknown-linux-musl",
-    # ARMv7
+    # ARMv7 / Termux 32-bit ARM
+    "arm": "armv7-unknown-linux-musleabihf",
+    "armhf": "armv7-unknown-linux-musleabihf",
     "armv7": "armv7-unknown-linux-musleabihf",
     "armv7l": "armv7-unknown-linux-musleabihf",
 }
@@ -470,6 +472,11 @@ def _build_single_package_type(  # pylint: disable=too-many-arguments,too-many-p
             # Concrete OpenWrt arch (e.g. aarch64_cortex-a53): keep it verbatim
             # so packages carrying native binaries get the correct arch label.
             pkg_arch = norm_arch
+    elif norm_arch == "arm" and p_type == "deb":
+        # Termux 32-bit ARM Debian packages use Architecture: arm.
+        pkg_arch = "arm"
+    elif norm_arch in ["armhf", "armv7", "armv7l"] and p_type == "deb":
+        pkg_arch = "armhf"
     elif p_type == "spk":
         pkg_arch = target_arch
     else:

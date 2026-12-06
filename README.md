@@ -108,7 +108,7 @@ cross build --release --target <triple>   # if 'cross' is on PATH
 cargo build --release --target <triple>   # otherwise (host build only)
 ```
 
-The triple is derived from the `src` path first; if all `src` paths are non-Cargo outputs (e.g. config files), packman falls back to mapping the package `architecture` value via a built-in arch→triple table (e.g. `aarch64_cortex-a53` → `aarch64-unknown-linux-musl`, `amd64` → `x86_64-unknown-linux-musl`).
+The triple is derived from the `src` path first; if all `src` paths are non-Cargo outputs (e.g. config files), packman falls back to mapping the package `architecture` value via a built-in arch→triple table (e.g. `aarch64_cortex-a53` → `aarch64-unknown-linux-musl`, `amd64` → `x86_64-unknown-linux-musl`, `arm` / `armhf` / `armv7` → `armv7-unknown-linux-musleabihf`). For `.deb` targets, `arm` preserves `Architecture: arm` (Termux 32-bit ARM), whereas `armhf` / `armv7` maps to `Architecture: armhf` (Debian/Ubuntu).
 
 Each unique triple is built only once even when multiple packages share the same target.
 
