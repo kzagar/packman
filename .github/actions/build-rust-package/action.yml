@@ -30,15 +30,15 @@ runs:
       run: cargo install cross --git https://github.com/cross-rs/cross --locked
 
     - name: Set up Python
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@v7
 
     - name: Install uv
-      uses: astral-sh/setup-uv@v8.1.0
+      uses: astral-sh/setup-uv@v10.4.2
       with:
         enable-cache: true
 
     - name: Checkout packman
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       with:
         repository: kzagar/packman
         token: ${{ inputs.gh_pat }}

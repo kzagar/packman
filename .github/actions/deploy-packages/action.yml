@@ -31,15 +31,8 @@ runs:
       uses: shimataro/ssh-key-action@v2
       with:
         key: ${{ inputs.ssh_private_key }}
-        known_hosts: ${{ inputs.ssh_known_hosts != '' && inputs.ssh_known_hosts || 'ignored' }}
+        known_hosts: ${{ inputs.ssh_known_hosts }}
         if_key_exists: fail
-
-    - name: Add known host (dynamic fallback if ssh_known_hosts not provided)
-      if: inputs.ssh_known_hosts == ''
-      shell: bash
-      run: |
-        mkdir -p ~/.ssh
-        ssh-keyscan -p ${{ inputs.deploy_port }} ${{ inputs.deploy_host }} >> ~/.ssh/known_hosts
 
     - name: Deploy via SFTP
       shell: bash
